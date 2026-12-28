@@ -6,6 +6,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/Sacura1/samewire/internal/engine"
 )
 
 // made gives the seconds at which standbys are made anew in `length`, when
@@ -49,6 +51,31 @@ func TestPace(t *testing.T) {
 	} {
 		if got := made(300, each.need); !slices.Equal(got, each.want) {
 			t.Errorf("%s: made anew at %v, not at %v", each.name, got, each.want)
+		}
+	}
+}
+
+// What a pair leaves behind is a connection that goes on: the next pair takes
+// it over in place, and with it go the numbers that the client knows it by.
+func TestWhatIsOver(t *testing.T) {
+	open, ended := engine.Flow{}, engine.Flow{Is: engine.FlowOver}
+	for _, is := range []struct {
+		what    string
+		flow    engine.Flow
+		hasPair bool
+		silent  time.Duration
+		over    bool
+	}{
+		{"at work", open, true, 0, false},
+		{"quiet for an hour", open, true, time.Hour, false},
+		{"quiet for two days", open, true, 48 * time.Hour, true},
+		{"just ended", ended, true, time.Second, false},
+		{"ended long ago", ended, true, 3 * time.Minute, true},
+		{"at work as its pair ends", open, false, 100 * time.Millisecond, false},
+		{"left behind", open, false, time.Minute, true},
+	} {
+		if got := isOver(is.flow, is.hasPair, is.silent); got != is.over {
+			t.Errorf("%s: over is %v", is.what, got)
 		}
 	}
 }

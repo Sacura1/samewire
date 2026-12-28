@@ -42,7 +42,8 @@ const (
 	apartEvery   = time.Second
 	apartLasts   = 3 * time.Second // one that ends before is not worth a new standby
 	renewSoonest = 5 * time.Second
-	flowsOver    = 2 * time.Minute // what has ended is kept this long
+	flowsOver    = 2 * time.Minute  // what has ended is kept this long
+	flowsLeft    = 10 * time.Second // and what a pair that has ended leaves behind
 	flowsSilent  = 24 * time.Hour
 )
 
@@ -294,7 +295,7 @@ func (d *Daemon) putPair(key engine.MovingKey, label policy.Standby, is *standby
 		is.live = now
 		d.forgetNumbers(next.Machine[1])
 		active := virtax.Address(next.Machine[0])
-		if _, moving := d.moved[active]; !moving && d.state.Nets[active].Kind != virtax.Here {
+		if _, moving := d.moved[active]; !moving && d.state.Nets[active].Kind == virtax.There {
 			d.forgetNumbers(next.Machine[0]) // its own worker has them
 		}
 	}
@@ -440,6 +441,16 @@ func (p *pace) isTime(live, first, now time.Time, most time.Duration) bool {
 	}
 	*p = pace(min(2*kept, most))
 	return true
+}
+
+// isOver reports whether what is known of a connection can go. That of a pair
+// that has ended stays for a while: the connection goes on, and its next packet
+// has the programs begin anew with it, in the same place.
+func isOver(flow engine.Flow, hasPair bool, silent time.Duration) bool {
+	if !hasPair {
+		return silent > flowsLeft
+	}
+	return silent > flowsSilent || (hasEnded(flow) && silent > flowsOver)
 }
 
 func hasEnded(flow engine.Flow) bool {
@@ -811,13 +822,16 @@ func (d *Daemon) forgetFlows(state *virtax.State, now time.Time) {
 	var flow engine.Flow
 	var flows, skews []engine.FlowKey
 	for entries := d.engine.Flows.Iterate(); entries.Next(&of, &flow); {
-		ended := hasEnded(flow)
-		if silent := since(flow.Seen); !made[flow.Made] || silent > flowsSilent || (ended && silent > flowsOver) {
+		if isOver(flow, made[flow.Made], since(flow.Seen)) {
 			flows = append(flows, of)
 		}
 	}
 	for _, of := range flows {
-		if d.engine.Flows.Lookup(of, &flow) == nil && made[flow.Made] {
+		// A packet may have made it a connection of the next pair meanwhile.
+		if d.engine.Flows.Lookup(of, &flow) != nil || !isOver(flow, made[flow.Made], since(flow.Seen)) {
+			continue
+		}
+		if made[flow.Made] {
 			// Its machines' numbers end with it. Those of a pair that has ended stay.
 			for _, side := range d.pairMachines(flow.Made) {
 				with := of
@@ -836,7 +850,9 @@ func (d *Daemon) forgetFlows(state *virtax.State, now time.Time) {
 		}
 	}
 	for _, of := range skews {
-		_ = d.engine.Skews.Delete(of)
+		if d.engine.Skews.Lookup(of, &skew) == nil && since(skew.Seen) > flowsOver {
+			_ = d.engine.Skews.Delete(of)
+		}
 	}
 	d.forgetTails()
 }
