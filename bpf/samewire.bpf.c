@@ -216,6 +216,7 @@ enum event_kind {
     EVENT_STANDBY_LOST = 5, /* the standby is not waited for any more */
     EVENT_APART = 6,        /* the two differ on a connection */
     EVENT_LOOK = 7,         /* another worker has changed the labels */
+    EVENT_ASKS = 8,         /* the standby is to take over, if virtax's control lets it */
 };
 
 #define IGMP_ROOM 512

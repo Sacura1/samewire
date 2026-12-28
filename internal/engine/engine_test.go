@@ -991,6 +991,101 @@ func TestLeftoverNumbers(t *testing.T) {
 	}
 }
 
+// asks has neither side of the pair go on alone before that is settled.
+func (w *world) asks() {
+	for _, each := range w.workers {
+		is := w.pairNow(each)
+		is.Asks = 1
+		w.must(each.engine.Pairs.Put(pairKey, is))
+	}
+}
+
+// The active machine and its worker fall silent: that may be the way to them.
+func TestStandbyAsks(t *testing.T) {
+	w, c, p, s := setup(t, 2, 1, 0, 1)
+	go serve(p.listen(t, ":80"), nil)
+	go serve(s.listen(t, ":80"), nil)
+	is := w.dialAsk(c)
+	w.asks()
+	w.die(p)
+	answered := make(chan error, 1)
+	go func() { answered <- is.ask(3000, 9000) }()
+	time.Sleep(2500 * time.Millisecond)
+	select {
+	case err := <-answered:
+		t.Errorf("answered before anything was settled: %v", err)
+	default:
+	}
+	now := w.pairNow(s.on)
+	if now.Active != 0 || now.Mode != PairLive || now.Wants != 1 {
+		t.Errorf("the pair is %+v", now)
+	}
+	now.Active, now.Mode = 1, PairAlone
+	w.must(s.on.engine.Pairs.Put(pairKey, now))
+	w.must(<-answered)
+	for range 20 {
+		w.must(is.ask(3000, 9000))
+	}
+}
+
+// Its worker is there, so it is the machine that has died: nothing is asked.
+func TestStandbyNeedNotAsk(t *testing.T) {
+	w, c, p, s := setup(t, 2, 1, 0, 1)
+	go serve(p.listen(t, ":80"), nil)
+	go serve(s.listen(t, ":80"), nil)
+	is := w.dialAsk(c)
+	w.asks()
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(100 * time.Millisecond):
+				_ = in(p.on.space, func() error { return p.on.engine.Say(SaysHere, theNetwork, pairKey.Address, 5) })
+			}
+		}
+	}()
+	time.Sleep(300 * time.Millisecond)
+	w.die(p)
+	w.must(is.ask(3000, 9000))
+	w.expect(s.on, 1, PairAlone)
+	t.Logf("longest wait %v", is.slowest)
+}
+
+// The keeper falls silent: the active machine says nothing until it is settled.
+func TestActiveAsks(t *testing.T) {
+	w, c, p, s := setup(t, 2, 0, 0, 1)
+	go serve(p.listen(t, ":80"), nil)
+	go serve(s.listen(t, ":80"), nil)
+	is := w.dialAsk(c)
+	w.asks()
+	w.must(in(s.on.space, func() error {
+		under, err := netlink.LinkByName("under")
+		if err != nil {
+			return err
+		}
+		return netlink.LinkSetDown(under)
+	}))
+	answered := make(chan error, 1)
+	go func() { answered <- is.ask(3000, 9000) }()
+	time.Sleep(2500 * time.Millisecond)
+	select {
+	case err := <-answered:
+		t.Errorf("answered before anything was settled: %v", err)
+	default:
+	}
+	if now := w.pairNow(p.on); now.Lost != 0 {
+		t.Errorf("the pair is %+v", now)
+	}
+	w.must(p.on.engine.Pairs.Delete(pairKey))
+	w.must(<-answered)
+	for range 20 {
+		w.must(is.ask(3000, 9000))
+	}
+}
+
 // Numbers are taken by the worker that has the machine, and by no other.
 func TestNumbersAreGiven(t *testing.T) {
 	w, _, p, s := setup(t, 2, 0, 0, 1)

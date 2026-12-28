@@ -60,6 +60,7 @@ const (
 	StandbyLost = 5
 	Apart       = 6
 	Look        = 7
+	Asks        = 8
 )
 
 // What a pair of machines with one address is at.
@@ -89,6 +90,7 @@ const (
 	SaysAway    = 3
 	SaysEnded   = 4
 	saysNumbers = 5
+	SaysHere    = 6
 )
 
 // Give gives the worker that a machine has moved to its numbers in one connection.

@@ -146,6 +146,35 @@ func (a API) Workers(ctx context.Context) ([]Node, error) {
 	}), err
 }
 
+// Get gives a setting that vx is run with.
+func (a API) Get(name string) string {
+	for _, each := range slices.Backward(a.Env) {
+		if key, value, _ := strings.Cut(each, "="); key == name {
+			return value
+		}
+	}
+	return os.Getenv(name)
+}
+
+// LabelMachine sets one label of a machine, or takes it away when the value is empty.
+func (a API) LabelMachine(ctx context.Context, is Machine, name, value string) error {
+	labels := maps.Clone(is.Labels)
+	if labels == nil {
+		labels = map[string]string{}
+	}
+	if labels[name] = value; value == "" {
+		delete(labels, name)
+	}
+	args := []string{"machine", "update", is.ID}
+	if len(labels) == 0 {
+		args = append(args, "--no-labels")
+	}
+	for _, each := range slices.Sorted(maps.Keys(labels)) {
+		args = append(args, "--label", each+"="+labels[each])
+	}
+	return a.Ask(ctx, nil, args...)
+}
+
 // ErrCrossed says that something else changed the labels at the same time.
 var ErrCrossed = errors.New("something else changed the network's labels at the same time")
 

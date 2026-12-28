@@ -715,7 +715,7 @@ func (d *Daemon) event(e event, bytes []byte) {
 		case d.hurry <- struct{}{}:
 		default:
 		}
-	case engine.TookOver, engine.StandbyLost, engine.Apart:
+	case engine.TookOver, engine.StandbyLost, engine.Apart, engine.Asks:
 		d.standbyEvent(e)
 	case engine.Claimed, engine.Refused:
 		is := Happening{Kind: "claimed", Network: d.name(e.network), Address: e.address.String(), Machine: e.machine.String()}

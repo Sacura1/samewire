@@ -4,7 +4,7 @@ description: Makes this runner a virtax cluster of one server, and installs vx.
 inputs:
   version:
     description: The virtax release.
-    default: "0.1.24"
+    default: "0.1.25"
 runs:
   using: composite
   steps:

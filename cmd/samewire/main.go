@@ -203,7 +203,7 @@ func readConfig() (config, error) {
 			is.api.Path = ownVX
 		}
 	}
-	for _, name := range []string{"VIRTAX_API", "VIRTAX_API_KEY"} {
+	for _, name := range []string{"VIRTAX_API", "VIRTAX_API_KEY", "SAMEWIRE_REFEREE"} {
 		if value := get(name, ""); value != "" {
 			is.api.Env = append(is.api.Env, name+"="+value)
 		}

@@ -55,6 +55,8 @@ type standbyState struct {
 	failed  int
 	next    time.Time // not before this is another made
 	why     string    // there is none
+	here    bool      // the active machine is, or was when it was last seen
+	asking  string    // why neither side of the two may go on yet
 
 	looked time.Time // for connections on which the two differ
 	apart  map[engine.FlowKey]time.Time
@@ -94,6 +96,15 @@ func (d *Daemon) keepPairs(state *virtax.State, now time.Time) error {
 				d.tell(Happening{Network: network.Name, Address: label.Address.String(), Kind: "took over",
 					Machine: was.Standby.String(), Before: was.Active.String()})
 			}
+			if is.label.Made != 0 && label.Made == 0 {
+				// Who has the address is settled, also for a worker that did not hear the new one say so.
+				clock := monotonic()
+				_ = d.engine.Holders.Put(key, engine.Holder{Machine: key32(label.Active), Since: clock, Seen: clock})
+				is.asking = ""
+			}
+			if at := on(label.Active); at.Kind != 0 {
+				is.here = at.Kind == virtax.Here
+			}
 			is.label = label
 			if label.Made == 0 {
 				d.wantStandby(network, label, is, key, on(label.Active), now)
@@ -112,9 +123,21 @@ func (d *Daemon) keepPairs(state *virtax.State, now time.Time) error {
 			}
 			if virtax.AddressOf(label.Worker) != here {
 				// The keeper is not heard, and the active machine is here: it goes on alone.
-				if pair.Lost != 0 && on(label.Active).Kind == virtax.Here && !is.busy && label.Standby.IsValid() {
+				silent := silentFor(pair.Heard)
+				switch {
+				case !label.Standby.IsValid() || is.busy || !is.here:
+				case silent < hearsKeeper:
+					is.asking = ""
+					if err := d.engine.Say(engine.SaysHere, number, key.Address, label.Made); err != nil {
+						return fmt.Errorf("telling the keeper of a standby that the active machine's worker is there: %w", err)
+					}
+				case on(label.Active).Kind != virtax.Here:
+				case pair.Lost != 0:
 					is.busy = true
 					go d.endPair(network, label, is, false)
+				case label.Asks && silent > keeperSilent && now.After(is.next):
+					is.busy = true
+					go d.goOn(network, label, is, false)
 				}
 				continue
 			}
@@ -134,7 +157,17 @@ func (d *Daemon) keepPairs(state *virtax.State, now time.Time) error {
 			} else if is.missing.IsZero() {
 				is.missing = now
 			}
-			if pair.Mode == engine.PairLive && !is.missing.IsZero() && now.Sub(is.missing) >= standbyGone {
+			// It may live on, where virtax's control does not reach it either.
+			unsure := label.Asks && !is.here && silentFor(pair.Heard) > otherSilent
+			missing := pair.Mode == engine.PairLive && !is.missing.IsZero() && now.Sub(is.missing) >= standbyGone
+			if !unsure {
+				is.asking = ""
+			} else if pair.Mode == engine.PairLive && !is.busy && now.After(is.next) && standby.Kind == virtax.Here &&
+				(pair.Wants != 0 || (missing && active.Kind == 0)) {
+				is.busy = true
+				go d.goOn(network, label, is, true)
+			}
+			if missing && !(unsure && active.Kind == 0) {
 				// Virtax knows sooner than those who wait for an answer.
 				pair.Mode = engine.PairAlone
 				if active.Kind == 0 && standby.Kind == virtax.Here {
@@ -222,6 +255,9 @@ func (d *Daemon) putPair(key engine.MovingKey, label policy.Standby, is *standby
 		Machine: [2]uint32{uint32(virtax.AddressOf(label.Active))}, Mode: engine.PairReady,
 		Keeper: uint32(virtax.AddressOf(label.Worker)), Made: label.Made, Heard: monotonic(),
 		Spoke: [2]uint64{monotonic(), monotonic()},
+	}
+	if label.Asks {
+		next.Asks = 1
 	}
 	if label.Standby.IsValid() {
 		next.Machine[1], next.Mode = uint32(virtax.AddressOf(label.Standby)), engine.PairLive
@@ -528,6 +564,7 @@ func (d *Daemon) makeStandbyOn(ctx context.Context, network policy.Policy, label
 		Before: func(ctx context.Context) error {
 			next := label
 			next.Worker, next.Made = keeper, uint64(time.Now().UnixMilli())
+			next.Asks = hasReferee(ctx, d.settings.API, d.at().String(), worker.At)
 			if err := set(next); err != nil {
 				return err
 			}
@@ -561,6 +598,12 @@ func (d *Daemon) makeStandbyOn(ctx context.Context, network policy.Policy, label
 	defer d.mutex.Unlock()
 	d.tell(Happening{Kind: "ready", Network: d.name(network.Number), Address: label.Address.String(), Machine: now.Standby.String(), Before: label.Active.String()})
 	return nil
+}
+
+func (d *Daemon) at() virtax.Address {
+	d.mutex.Lock()
+	defer d.mutex.Unlock()
+	return d.state.Config.Underlay
 }
 
 // keeperKnows waits until the standby's worker follows the label.
@@ -754,6 +797,7 @@ type StandbyStatus struct {
 	Worker  string `json:"worker,omitempty"` // of the standby
 	State   string `json:"state"`            // wanted, making, ready, or taking over
 	Why     string `json:"why,omitempty"`    // there is none yet
+	Referee bool   `json:"referee"`          // virtax's control settles who goes on when the workers lose each other
 	// Connections are known on the standby's worker alone.
 	Connections *int `json:"connections,omitempty"`
 	Differing   *int `json:"differing,omitempty"`
@@ -770,7 +814,7 @@ func (d *Daemon) standbyStatus(network policy.Policy) []StandbyStatus {
 			is.State, is.Worker = "making", label.Worker.String()
 		}
 		if label.Standby.IsValid() {
-			is.State, is.Standby = "ready", label.Standby.String()
+			is.State, is.Standby, is.Referee = "ready", label.Standby.String(), label.Asks
 		}
 		var pair engine.Pair
 		key := engine.MovingKey{Network: network.Number, Address: uint32(virtax.AddressOf(label.Address))}
@@ -783,6 +827,8 @@ func (d *Daemon) standbyStatus(network policy.Policy) []StandbyStatus {
 			if pair.Active == 1 {
 				is.State = "taking over"
 			}
+		} else if state := d.standbys[holding{network.Number, virtax.AddressOf(label.Address)}]; state != nil && state.asking != "" {
+			is.State, is.Why = "waiting", state.asking
 		}
 		if virtax.AddressOf(label.Worker) == d.state.Config.Underlay {
 			open, differing := 0, 0
@@ -811,6 +857,15 @@ func (d *Daemon) standbyEvent(e event) {
 	is := d.standbys[holding{e.network, e.address}]
 	happening := Happening{Network: d.name(e.network), Address: e.address.String(), Machine: e.machine.String()}
 	switch e.kind {
+	case engine.Asks:
+		if is == nil || is.busy || is.label.Made == 0 {
+			return
+		}
+		if network, known := d.policies[e.network]; known {
+			is.busy = true
+			go d.goOn(network, is.label, is, true)
+		}
+		return
 	case engine.TookOver:
 		happening.Kind, happening.Before = "took over", e.before.String()
 	case engine.StandbyLost:

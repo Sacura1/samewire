@@ -65,12 +65,18 @@ struct pair {
     __u32 keeper; /* the worker that does it all: the standby's */
     __u32 lost;   /* elsewhere: that worker is silent, and is gone round for good */
     __u64 made;   /* changes with each pair there has been for the address */
-    __u64 heard;  /* elsewhere: when the keeper last said that it is there */
+    /* When the keeper last said that it is there. At the keeper: when the
+     * active machine's worker did. */
+    __u64 heard;
     __u64 spoke[2]; /* at the keeper: when each machine was last heard */
+    __u32 asks;     /* no side goes on without the other before it is settled which */
+    __u32 wants;    /* at the keeper: it would */
 };
 
 /* The keeper's daemon says five times a second that it is there. */
 #define KEEPER_SILENT (3 * NSEC / 2)
+/* And the active machine's says so as long as it hears that. */
+#define OTHER_SILENT (250 * 1000000ULL)
 
 struct {
     __uint(type, BPF_MAP_TYPE_HASH);
@@ -331,6 +337,10 @@ static __always_inline int pair_stands(struct pair *pair, __u32 here) {
         return 1;
     if (pair->lost)
         return 0;
+    /* What is given to a silent keeper is lost, and so nothing is said that
+     * the other side does not know of. The daemon ends this. */
+    if (pair->asks && pair->mode == PAIR_LIVE)
+        return 1;
     if ((__s64)(bpf_ktime_get_ns() - pair->heard) < (__s64)KEEPER_SILENT)
         return 1;
     pair->lost = 1;
@@ -857,12 +867,23 @@ static __always_inline int never_agrees(struct room *room, struct flow_key *of, 
 }
 
 /* The active one is not to be waited for any more: the other one speaks. */
-static __always_inline void leave(struct pair *pair, struct flow_key *key, __u32 active) {
+static __always_inline int leave(struct pair *pair, struct flow_key *key, __u32 active) {
     if (pair->mode != PAIR_LIVE || pair->active != active)
-        return;
+        return 1;
+    /* It is the machine that has died when its worker is there. When that is
+     * silent as well, it may be the way to it, and both live. */
+    if (pair->asks && !is_here(key->network, pair->machine[active & 1]) &&
+        (__s64)(bpf_ktime_get_ns() - pair->heard) > (__s64)OTHER_SILENT) {
+        if (!pair->wants) {
+            pair->wants = 1;
+            tell_pair(EVENT_ASKS, key, pair->machine[!active], pair->machine[active & 1]);
+        }
+        return 0;
+    }
     pair->active = !active;
     pair->mode = PAIR_ALONE;
     tell_pair(EVENT_TOOK_OVER, key, pair->machine[!active], pair->machine[active & 1]);
+    return 1;
 }
 
 /* The standby is not to be waited for any more. */
@@ -1028,8 +1049,7 @@ static __noinline int to_pair(struct __sk_buff *skb, __u64 network, __u32 addres
             }
         }
         bpf_spin_unlock(&flow->lock);
-        if (what & NOW_LEAVE) {
-            leave(pair, &is->key, active);
+        if (what & NOW_LEAVE && leave(pair, &is->key, active)) {
             active = pair->active & 1;
             speaks = pair->machine[active];
             other = pair->machine[!active];
@@ -1625,6 +1645,7 @@ static __noinline int for_the_holder(struct __sk_buff *skb, __u64 network, __u32
 #define ETH_P_SAMEWIRE 0x88b5 /* one of the two that are free for one's own use */
 #define SAYS_KEEPER 1         /* this worker keeps the pair */
 #define SAYS_LOOK 2           /* the labels have changed */
+#define SAYS_HERE 6           /* the active machine's worker hears the keeper */
 #define SAYS_NUMBERS 5        /* a machine has moved, and these are its numbers in one connection */
 #define SAYS_ENDED 4          /* it keeps the pair no more: the others are to let go of it too */
 #define SAYS_AWAY 3           /* the keeper's daemon starts again, and says nothing meanwhile */
@@ -1681,6 +1702,14 @@ static __noinline int from_daemon(struct __sk_buff *skb, __u32 worker) {
     if (message.says == SAYS_NUMBERS)
         return from_mover(skb);
     struct pair *pair = pair_of(message.network, message.address);
+    if (message.says == SAYS_HERE) {
+        struct virtax_config *is = config();
+        if (pair && is && pair->keeper == is->underlay && pair->made == message.made) {
+            pair->heard = bpf_ktime_get_ns();
+            pair->wants = 0;
+        }
+        return 0;
+    }
     if (pair && pair->keeper == worker && pair->made == message.made)
         pair->heard = message.says == SAYS_ENDED
                           ? 0

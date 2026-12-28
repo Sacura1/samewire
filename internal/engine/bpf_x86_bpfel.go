@@ -149,6 +149,8 @@ type bpfPair struct {
 	Made    uint64
 	Heard   uint64
 	Spoke   [2]uint64
+	Asks    uint32
+	Wants   uint32
 }
 
 type bpfPort struct {

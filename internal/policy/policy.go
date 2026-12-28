@@ -99,13 +99,23 @@ func Of(network virtax.Network, on bool) Policy {
 //	ADDRESS=ACTIVE                       one is to be made
 //	ADDRESS=ACTIVE/@WORKER/MADE          it is being made, on that worker
 //	ADDRESS=ACTIVE/STANDBY@WORKER/MADE   it is there
+//
+// With /asks behind that, neither side goes on without the other before
+// virtax's control has settled which.
 type Standby struct {
 	Address netip.Addr
 	Active  netip.Addr // the machine that answers
 	Standby netip.Addr // the one that is ready to
 	Worker  netip.Addr // of the standby
 	Made    uint64     // when, in milliseconds: it tells one standby from the next
+	Asks    bool
 }
+
+const asks = "asks"
+
+// Speaks is the label by which the machine that goes on is marked, and Mark its value.
+func Speaks(address netip.Addr) string { return "samewire.speaks-" + address.String() }
+func Mark(made uint64) string          { return strconv.FormatUint(made, 36) }
 
 func (s Standby) String() string {
 	is := s.Address.String() + "=" + s.Active.String()
@@ -116,7 +126,11 @@ func (s Standby) String() string {
 	if s.Standby.IsValid() {
 		is += s.Standby.String()
 	}
-	return is + "@" + s.Worker.String() + "/" + strconv.FormatUint(s.Made, 36)
+	is += "@" + s.Worker.String() + "/" + Mark(s.Made)
+	if s.Asks {
+		is += "/" + asks
+	}
+	return is
 }
 
 // ParseStandbys reads the label of the addresses that have a standby.
@@ -136,6 +150,9 @@ func ParseStandbys(text string) ([]Standby, error) {
 		var is Standby
 		address, rest, _ := strings.Cut(part, "=")
 		fields := strings.Split(rest, "/")
+		if len(fields) == 4 && fields[3] == asks {
+			is.Asks, fields = true, fields[:3]
+		}
 		var failures [4]error
 		is.Address, failures[0] = four(address)
 		is.Active, failures[1] = four(fields[0])

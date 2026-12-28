@@ -37,6 +37,8 @@ func sayStandby(is daemon.StandbyStatus) string {
 			return "none yet: " + is.Why
 		}
 		return "none yet"
+	case "waiting":
+		return fmt.Sprintf("%s, and the workers do not hear each other: %s", is.Standby, is.Why)
 	}
 	return fmt.Sprintf("%s, %s", is.Standby, is.State)
 }
