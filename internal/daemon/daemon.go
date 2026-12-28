@@ -21,6 +21,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/Sacura1/samewire/internal/engine"
+	"github.com/Sacura1/samewire/internal/fork"
 	"github.com/Sacura1/samewire/internal/policy"
 	"github.com/Sacura1/samewire/internal/virtax"
 )
@@ -56,6 +57,7 @@ type Settings struct {
 	Socket    string
 	Metrics   string // address to serve metrics at, or nothing
 	Version   string
+	Records   string // of forks in the making
 }
 
 type tapState struct {
@@ -132,6 +134,7 @@ func Run(ctx context.Context, settings Settings, log *slog.Logger) error {
 	}
 	defer stop()
 	go d.askPolicies(ctx)
+	go d.recoverForks(ctx)
 	waiting := false
 	for {
 		err := d.runBeside(ctx)
@@ -720,6 +723,27 @@ func (d *Daemon) askPolicies(ctx context.Context) {
 					break waiting
 				}
 			}
+		}
+	}
+}
+
+// recoverForks lets go of machines, and removes what was made, when a fork's
+// maker was killed before it was done.
+func (d *Daemon) recoverForks(ctx context.Context) {
+	forker := fork.Forker{API: d.settings.API, Say: func(format string, args ...any) { d.log.Info(fmt.Sprintf(format, args...)) }}
+	for {
+		count, err := forker.Recover(ctx, d.settings.Records)
+		if ctx.Err() != nil {
+			return
+		}
+		if count > 0 {
+			d.log.Info("took back forks that were not finished", "count", count)
+		}
+		d.trouble("forks", err)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(500 * time.Millisecond):
 		}
 	}
 }

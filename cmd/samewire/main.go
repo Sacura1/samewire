@@ -79,7 +79,7 @@ const (
 )
 
 func main() {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	if err := run(ctx, os.Args[1:]); err != nil && !(errors.Is(err, context.Canceled) && ctx.Err() != nil) {
 		fmt.Fprintf(os.Stderr, "samewire: %v\n", err)
@@ -121,7 +121,7 @@ func run(ctx context.Context, args []string) error {
 	case "daemon":
 		return daemon.Run(ctx, daemon.Settings{
 			Pins: is.pins, OwnPins: engine.Pins, API: is.api, DefaultOn: is.defaultOn,
-			Socket: is.socket, Metrics: is.metrics, Version: version,
+			Socket: is.socket, Metrics: is.metrics, Version: version, Records: fork.Records,
 		}, slog.New(slog.NewTextHandler(os.Stderr, nil)))
 	case "status":
 		return status(ctx, is, rest)
@@ -413,7 +413,7 @@ func forks(ctx context.Context, is config, args []string) error {
 	}
 	forker := fork.Forker{
 		API: is.api, Refresh: daemon.Dial(is.socket).Refresh, Holding: daemon.Dial(is.socket).Holding,
-		Say: func(format string, args ...any) { fmt.Fprintf(os.Stderr, format+"\n", args...) },
+		Say: func(format string, args ...any) { fmt.Fprintf(os.Stderr, format+"\n", args...) }, Records: fork.Records,
 	}
 	if len(words) == 0 {
 		return usageError("give the network to fork")
@@ -617,7 +617,7 @@ func uninstall(ctx context.Context) error {
 	if err := engine.Remove(engine.Pins); err != nil {
 		return err
 	}
-	for _, path := range []string{"/etc/systemd/system/samewire.service", "/etc/samewire", "/usr/local/lib/samewire", "/usr/local/bin/samewire"} {
+	for _, path := range []string{"/etc/systemd/system/samewire.service", "/etc/samewire", "/usr/local/lib/samewire", "/usr/local/bin/samewire", "/var/lib/samewire"} {
 		if err := os.RemoveAll(path); err != nil {
 			return err
 		}

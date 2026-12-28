@@ -21,6 +21,8 @@ import (
 	"github.com/Sacura1/samewire/internal/virtax"
 )
 
+const warmName = "-warm-" // between a fork's name and a machine's, for a point that only warms
+
 const made = "samewire.made" // on what a fork made beside its networks and machines
 
 // Forker makes and removes forks.
@@ -30,6 +32,7 @@ type Forker struct {
 	// Holding gives the moving addresses each machine holds, by the machine's address.
 	Holding func(context.Context) (map[string][]netip.Addr, error)
 	Say     func(format string, args ...any)
+	Records string // the directory for the records of forks in the making
 }
 
 // Options are how a fork is to be made.
@@ -112,25 +115,48 @@ func (f Forker) Make(ctx context.Context, network virtax.Network, options Option
 	if options.Name == "" {
 		options.Name = network.Name + "-fork"
 	}
-
-	defer func() { f.dropWarm(ctx, forked) }()
-	undo := new(undoing)
+	if err := f.nameIsFree(ctx, options.Name); err != nil {
+		return result, err
+	}
+	written, err := newRecord(f.Records)
+	if err != nil {
+		return result, fmt.Errorf("writing down what the fork does: %w", err)
+	}
+	held := map[string]bool{}
+	defer func() {
+		// A machine that could not be let go stays recorded, for the daemon.
+		if len(held) == 0 {
+			written.done()
+		} else {
+			_ = written.file.Close()
+		}
+	}()
+	undo := &undoing{written: written}
 	defer func() {
 		if err != nil {
 			f.Say("the fork was not made: removing what was")
 			undo.all(context.WithoutCancel(ctx), f)
 		}
+		for _, each := range forked {
+			if each.paused {
+				held[each.machine.ID] = true
+			}
+		}
 	}()
-
-	if err := f.warm(ctx, forked); err != nil {
+	defer func() { f.dropWarm(ctx, forked) }()
+	if err := written.note("name", options.Name); err != nil {
 		return result, err
 	}
-	held, err := f.capture(ctx, forked, options.Name, undo)
+
+	if err := f.warm(ctx, forked, options.Name, written); err != nil {
+		return result, err
+	}
+	still, err := f.capture(ctx, forked, options.Name, undo)
 	if err != nil {
 		return result, err
 	}
-	result.HeldFor = held.Seconds()
-	f.Say("captured %d machines at one instant, held still for %s", len(forked), held.Round(time.Millisecond))
+	result.HeldFor = still.Seconds()
+	f.Say("captured %d machines at one instant, held still for %s", len(forked), still.Round(time.Millisecond))
 
 	if err := all(forked, func(each *one) error { return f.copyDisks(ctx, each, options.Name, undo) }); err != nil {
 		return result, err
@@ -192,13 +218,16 @@ func (f Forker) Make(ctx context.Context, network virtax.Network, options Option
 // warm takes a point of every machine while it runs, for no use but this: its
 // memory is then in the pool, and the point that counts, for which all of them
 // are held still, has only what was written since to bring there.
-func (f Forker) warm(ctx context.Context, forked []*one) error {
+func (f Forker) warm(ctx context.Context, forked []*one, name string, written *record) error {
 	return all(forked, func(each *one) error {
 		var first point
-		if err := f.API.Ask(ctx, &first, "machine", "capture", each.machine.ID, "--name", "samewire-warm"); err != nil {
+		if err := f.API.Ask(ctx, &first, "machine", "capture", each.machine.ID, "--name", name+warmName+each.machine.Name); err != nil {
 			return err
 		}
 		each.warm = first.ID
+		if err := written.note("point", first.ID); err != nil {
+			return err
+		}
 		_, err := f.API.Run(ctx, nil, "point", "wait", first.ID)
 		return err
 	})
@@ -225,6 +254,7 @@ func (f Forker) capture(ctx context.Context, forked []*one, name string, undo *u
 			_, err := f.API.Run(context.WithoutCancel(ctx), nil, "machine", "resume", each.machine.ID, "--wait")
 			if err == nil {
 				each.paused = false
+				_ = undo.written.note("letGo", each.machine.ID)
 			}
 			return err
 		})
@@ -233,6 +263,11 @@ func (f Forker) capture(ctx context.Context, forked []*one, name string, undo *u
 	failed := all(forked, func(each *one) error {
 		if each.machine.Phase == "paused" {
 			return nil
+		}
+		// Written down before it is done: there is no moment at which a
+		// machine is held and nobody knows.
+		if err := undo.written.note("holding", each.machine.ID); err != nil {
+			return err
 		}
 		each.paused = true
 		_, err := f.API.Run(ctx, nil, "machine", "pause", each.machine.ID, "--wait")
@@ -461,8 +496,9 @@ func (f Forker) removeMachine(ctx context.Context, id, phase string) error {
 
 // undoing is what was made, for when the rest cannot be.
 type undoing struct {
-	mutex sync.Mutex
-	made  map[string][]string
+	mutex   sync.Mutex
+	made    map[string][]string
+	written *record
 }
 
 func (u *undoing) add(kind, id string) {
@@ -472,6 +508,7 @@ func (u *undoing) add(kind, id string) {
 		u.made = map[string][]string{}
 	}
 	u.made[kind] = append(u.made[kind], id)
+	_ = u.written.note(kind, id)
 }
 
 func (u *undoing) all(ctx context.Context, f Forker) {
@@ -479,8 +516,8 @@ func (u *undoing) all(ctx context.Context, f Forker) {
 	for _, kind := range []string{"disk", "network", "point"} {
 		for _, id := range u.made[kind] {
 			_, err := f.API.Run(ctx, nil, kind, "remove", id)
-			// A machine's disks have gone with it.
-			if err != nil && kind != "disk" {
+			// A machine's disks have gone with it, and a point may have.
+			if err != nil && kind == "network" {
 				f.Say("left behind: %s %s (%v)", kind, id, err)
 			}
 		}

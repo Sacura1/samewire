@@ -29,6 +29,14 @@ for each in app fapp idle fidle; do
 done
 is "the connection was never made again: the server counted every message" "$(last fapp 1)" "$(in_machine fapp tail -n 1 /talk | tr -d '\r' | awk '{print $4}')" 
 
+section "A fork that is killed half way"
+paused() { vx machine list --json | jq -e --arg r "^$run-(db|app|idle)$" '[.machines[] | select((.name | test($r)) and .phase == "paused")] | length > 0' >/dev/null; }
+(sudo setsid samewire fork "$(net a)" --name "$run-k" >/dev/null 2>&1 &)
+until_ok 20 paused && sudo pkill -9 -f "[s]amewire fork $(net a) --name $run-k" && ok "killed while the machines were held still" || no "it was not caught holding them"
+until_ok 10 sh -c "! vx machine list --json | jq -e --arg r '^$run-(db|app|idle)\$' '[.machines[] | select((.name | test(\$r)) and .phase == \"paused\")] | length > 0' >/dev/null" && ok "the machines go on" || no "machines are left paused"
+grows app && ok "and so do their connections" || no "the connection stopped"
+until_ok 15 sh -c "[ \"\$(vx point list --json | jq --arg r '^$run-k' '[.points[] | select(.name | test(\$r))] | length') \$(vx machine list --json | jq --arg r '^$run-k' '[.machines[] | select(.name | test(\$r))] | length') \$(vx network list --json | jq --arg r '^$run-k' '[.networks[] | select(.name | test(\$r))] | length')\" = '0 0 0' ]" && ok "and nothing is left of the copy" || no "something is left of it"
+
 section "The two know nothing of each other"
 say db original 255.255.255.255 5000; say fdb copy 255.255.255.255 5000; sleep 0.5
 is "a broadcast in the original stays there" "$(heard app original) $(heard fapp original)" "1 0"

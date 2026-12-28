@@ -32,6 +32,10 @@ A machine cannot take an address that is not allowed, nor one that virtax gave t
 
 The entry holds the machine and not its place, so packets follow a machine that virtax moves to another worker.
 
+### When a fork is not finished
+
+Each step of a fork is written down in `/var/lib/samewire/forks` before it is done, in a file that is locked while the command lives. However the command ends, also by `kill -9` or with its terminal, the kernel lets go of the lock. The daemon then resumes the machines that were held still, and removes what was made of the copy, within a few seconds. If the whole host goes down, it does so when the host is back.
+
 ### After a move or a wake
 
 Virtax sets a machine's network anew when it was moved live to another worker, was woken or was started from a point. That takes away every address but the machine's own, and the programs inside are not told. The daemon on the worker the machine came to gives them back: to a moved machine what it holds, to a woken one what it held, unless another machine has it by now. An open connection to such an address carries on after a move.
