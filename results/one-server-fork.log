@@ -1,0 +1,38 @@
+
+Fork a network whose machines talk to each other
+captured 3 machines at one instant, held still for 221ms
+  3 machines in 1.48 s, the original held still for 221 ms
+  ok    every machine is in it
+  ok    app: its connection goes on (32 said)
+  ok    fapp: its connection goes on (30 said)
+  ok    idle: its connection goes on (45 said)
+  ok    fidle: its connection goes on (43 said)
+  ok    the connection was never made again: the server counted every message
+
+A fork that is killed half way
+  ok    killed while the machines were held still
+  ok    the machines go on
+  ok    and so do their connections
+  ok    and nothing is left of the copy
+
+The two know nothing of each other
+  ok    a broadcast in the original stays there
+  ok    a broadcast in the fork stays there
+  ok    groups joined before the fork are still joined, there alone
+  ok    the old address leads to the copy
+  ok    so does the moving address
+  ok    so does the name
+  ok    and in the original to the original
+  ok    the original goes on when the copy's server is killed
+
+A fork of a fork, sealed, and removing them
+  ok    a restarted machine is at its first address again
+  ok    a fork of the fork
+  ok    its machines are reached at the first address too
+  ok    nothing leaves a sealed fork
+  ok    removed g
+  ok    removed f
+  ok    it removes no network that is not a fork
+  ok    nothing is left of them
+
+26 passed, 0 failed

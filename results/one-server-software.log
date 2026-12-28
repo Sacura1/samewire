@@ -1,0 +1,15 @@
+
+keepalived: two routers and one address
+  ok    one of them, and one alone, is the master
+  ok    the address answers
+  ok    the master is killed: the other has the address after about 3.5 s
+  ok    samewire watch tells it
+
+avahi: a name found by multicast DNS
+  ok    box-two.local is found
+  ok    a service it offers is found
+
+ROS 2: nodes find each other
+  ok    one hears the other
+
+7 passed, 0 failed

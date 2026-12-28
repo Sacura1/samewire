@@ -1,0 +1,29 @@
+
+Broadcast and multicast cross the workers
+  ok    the machines are on two workers
+  ok    a broadcast reaches both machines there, once each
+  ok    and the one here, once
+  ok    a broadcast from there reaches both here
+  ok    one in fragments too
+  ok    a group reaches its member there and no other card
+  ok    nothing reaches the other network
+
+An address moves from one worker to the other
+  ok    from here
+  ok    from there
+  ok    moved, from here
+  ok    moved, from there
+  ok    20 seconds later it is still held
+
+A machine that holds an address is moved, live, to the other worker
+  ok    it runs here now
+  ok    the connection to its address goes on (13, then 53 said)
+  ok    it hears broadcasts where it is now
+
+A fork of a network on two workers
+captured 4 machines at one instant, held still for 493ms
+  ok    a copy reaches another at its old address
+  ok    and at the moving one
+  ok    removed
+
+18 passed, 0 failed

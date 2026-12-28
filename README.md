@@ -31,11 +31,13 @@ What the tests do to it, on real virtax, while clients check every byte they get
 | - | - |
 | The machine is killed, with 27 connections open, some sending or receiving without end | none broken, longest wait 1.6 s |
 | Its successor is killed too, some 20 seconds later | none broken, longest wait 3.2 s |
+| Whichever machine has the address is killed 50 times in a row, with the same 11 connections at work all along | none broken; median wait 0.9 s on one server and 1.5 s on two, longest 2.9 s |
 | It is killed in the middle of a PostgreSQL session with a temporary table, 300 Redis `INCR`s and a 48 MB download over TLS | the same session goes on, every `INCR` counted once, the file is intact |
-| The server it runs on freezes, and comes back 30 seconds later | 364,768 answers, none broken, longest wait 3.2 s |
+| The server it runs on freezes, and comes back 28 seconds later | 350,485 answers, none broken, longest wait 3.2 s |
 | It is moved live to another server and back, and Samewire is killed on both | none broken |
+| The two servers are cut off from each other, and both live, with virtax's control on a third | one of the two machines goes on after 0.9 to 1.7 s, and never both |
 
-The first three and the last are [test/standby.sh](test/standby.sh), [test/databases.sh](test/databases.sh) and [test/upkeep.sh](test/upkeep.sh). The frozen server was done by hand, as it takes a server to freeze.
+These are [test/standby.sh](test/standby.sh), [test/kills.sh](test/kills.sh), [test/databases.sh](test/databases.sh), [test/upkeep.sh](test/upkeep.sh) and [test/split.sh](test/split.sh), and [results](results) has what they said. The frozen server was done by hand, as it takes a server to freeze.
 
 A standby is a second machine that runs everything the first one runs, so read [what it is not for](docs/how-it-works.md#what-a-standby-is-not-for) before you give one to a service that itself calls out to others.
 
@@ -74,7 +76,7 @@ The pause depends on the machines: in the tests it was 0.15 to 1.8 seconds for t
 
 ## Run it
 
-You need a virtax cluster (tested with 0.1.24), root on its workers, and Go to build (1.21 or later, which fetches the release it needs). A cluster on one server is enough: see [virtax's own guide](https://docs.virtax.dev).
+You need a virtax cluster (tested with 0.1.25), root on its workers, and Go to build (1.21 or later, which fetches the release it needs). A cluster on one server is enough: see [virtax's own guide](https://docs.virtax.dev).
 
 ```sh
 git clone https://github.com/Sacura1/samewire
@@ -113,6 +115,7 @@ Settings are labels on virtax's networks, so a change made on one worker is foll
 
 - **TCP that outlives its machine, without the machine knowing.** Two copies of a running machine get the same input. A packet program compares what the two say on each connection, translates between their sequence numbers, timestamps and acknowledgements, and lets the client hear the active one alone. Neither the guest's kernel, nor the service, nor the client takes part.
 - **A standby made from a machine at work.** It starts as a copy of the memory, so it has the connections that were open before anyone asked for a standby. After a takeover the next standby is made by itself.
+- **Never two that answer.** When two servers lose each other, neither goes on before virtax's control has settled which, if that runs on a third. That takes some 20 milliseconds, and only when a whole server is silent.
 - **An eBPF engine ahead of virtax's own.** Virtax attaches a program to each machine's tap that drops broadcast, multicast and foreign addresses. Samewire attaches ahead of it, takes just those packets, and leaves all others to virtax. It reads virtax's own maps to know who is on which network, so the two cannot disagree.
 - **Isolation that does not trust the packet.** A packet's network follows from the tap it came from, never from what it says. A machine can only hold addresses you allowed on its network, and two networks can use the same address.
 - **Multicast that is not a flood.** Samewire asks machines for their groups and copies a group's packets only to its members. Each machine has a limit on what it sends to everyone.
@@ -131,9 +134,11 @@ export VIRTAX_API=... VIRTAX_API_KEY=...
 ./test/fork.sh                 # forks with open connections, and forks of forks
 ./test/software.sh             # keepalived, avahi and ROS 2
 ./test/standby.sh              # a machine dies with its connections open, and then its successor
+./test/kills.sh                # KILLS deaths in a row under the same open connections
 ./test/databases.sh            # the same under PostgreSQL, Redis and nginx with TLS
 ./test/workers.sh              # broadcast, addresses and forks between two workers, and a live move
 ./test/upkeep.sh               # standbys between two workers: daemons killed, machines moved
+./test/split.sh                # two workers cut off from each other
 ```
 
 Those in `test` make machines on a real cluster, on networks of their own, and remove them.

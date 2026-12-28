@@ -1,0 +1,146 @@
+=== RUN   TestStandby
+=== RUN   TestStandby/one_worker
+=== PAUSE TestStandby/one_worker
+=== RUN   TestStandby/standby_elsewhere
+=== PAUSE TestStandby/standby_elsewhere
+=== RUN   TestStandby/client_beside_the_standby
+=== PAUSE TestStandby/client_beside_the_standby
+=== CONT  TestStandby/one_worker
+=== CONT  TestStandby/client_beside_the_standby
+=== CONT  TestStandby/standby_elsewhere
+=== NAME  TestStandby/one_worker
+    engine_test.go:577: 6668 messages (slowest 51.793191ms), then the active one died, then 12487 more; longest wait 1.521591695s
+=== NAME  TestStandby/client_beside_the_standby
+    engine_test.go:577: 4154 messages (slowest 55.127571ms), then the active one died, then 9000 more; longest wait 866.211464ms
+=== NAME  TestStandby/standby_elsewhere
+    engine_test.go:577: 3420 messages (slowest 47.064928ms), then the active one died, then 8580 more; longest wait 1.51147813s
+--- PASS: TestStandby (0.00s)
+    --- PASS: TestStandby/one_worker (4.90s)
+    --- PASS: TestStandby/client_beside_the_standby (5.88s)
+    --- PASS: TestStandby/standby_elsewhere (6.09s)
+=== RUN   TestStandbyDies
+=== PAUSE TestStandbyDies
+=== RUN   TestServiceDies
+=== PAUSE TestServiceDies
+=== RUN   TestStandbyRefuses
+=== PAUSE TestStandbyRefuses
+=== RUN   TestRefusedByBoth
+=== PAUSE TestRefusedByBoth
+=== RUN   TestDrift
+=== PAUSE TestDrift
+=== RUN   TestDriftIsOneConnectionsAlone
+=== RUN   TestDriftIsOneConnectionsAlone/goes_on
+=== PAUSE TestDriftIsOneConnectionsAlone/goes_on
+=== RUN   TestDriftIsOneConnectionsAlone/shorter
+=== PAUSE TestDriftIsOneConnectionsAlone/shorter
+=== RUN   TestDriftIsOneConnectionsAlone/stall
+=== PAUSE TestDriftIsOneConnectionsAlone/stall
+=== RUN   TestDriftIsOneConnectionsAlone/break
+=== PAUSE TestDriftIsOneConnectionsAlone/break
+=== CONT  TestDriftIsOneConnectionsAlone/goes_on
+=== CONT  TestDriftIsOneConnectionsAlone/stall
+=== CONT  TestDriftIsOneConnectionsAlone/shorter
+=== CONT  TestDriftIsOneConnectionsAlone/break
+--- PASS: TestDriftIsOneConnectionsAlone (0.00s)
+    --- PASS: TestDriftIsOneConnectionsAlone/shorter (8.02s)
+    --- PASS: TestDriftIsOneConnectionsAlone/goes_on (8.08s)
+    --- PASS: TestDriftIsOneConnectionsAlone/break (8.21s)
+    --- PASS: TestDriftIsOneConnectionsAlone/stall (8.28s)
+=== RUN   TestDriftInLittle
+=== RUN   TestDriftInLittle/in_the_pair
+=== PAUSE TestDriftInLittle/in_the_pair
+=== RUN   TestDriftInLittle/after_the_pair
+=== PAUSE TestDriftInLittle/after_the_pair
+=== CONT  TestDriftInLittle/in_the_pair
+=== CONT  TestDriftInLittle/after_the_pair
+    engine_test.go:805: after 2.355690321s: read tcp4 10.64.0.2:50752->192.168.9.9:80: read: connection reset by peer
+=== NAME  TestDriftInLittle/in_the_pair
+    engine_test.go:805: after 2.350557901s: read tcp4 10.64.0.2:50754->192.168.9.9:80: read: connection reset by peer
+--- PASS: TestDriftInLittle (0.00s)
+    --- PASS: TestDriftInLittle/after_the_pair (4.97s)
+    --- PASS: TestDriftInLittle/in_the_pair (5.02s)
+=== RUN   TestClosing
+=== RUN   TestClosing/client
+=== PAUSE TestClosing/client
+=== RUN   TestClosing/server
+=== PAUSE TestClosing/server
+=== CONT  TestClosing/client
+=== CONT  TestClosing/server
+=== NAME  TestClosing/client
+    engine_test.go:852: 40 connections in 38.892393ms
+=== NAME  TestClosing/server
+    engine_test.go:852: 40 connections in 34.813696ms
+--- PASS: TestClosing (0.00s)
+    --- PASS: TestClosing/client (2.65s)
+    --- PASS: TestClosing/server (2.68s)
+=== RUN   TestStandbyIsBehind
+=== PAUSE TestStandbyIsBehind
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestPairIsRemoved
+=== RUN   TestPairIsRemoved/client_on_w0
+=== PAUSE TestPairIsRemoved/client_on_w0
+=== RUN   TestPairIsRemoved/client_on_w1
+=== PAUSE TestPairIsRemoved/client_on_w1
+=== CONT  TestPairIsRemoved/client_on_w0
+=== CONT  TestPairIsRemoved/client_on_w1
+--- PASS: TestPairIsRemoved (0.00s)
+    --- PASS: TestPairIsRemoved/client_on_w0 (3.13s)
+    --- PASS: TestPairIsRemoved/client_on_w1 (4.13s)
+=== RUN   TestLeftoverNumbers
+=== PAUSE TestLeftoverNumbers
+=== RUN   TestStandbyAsks
+=== PAUSE TestStandbyAsks
+=== RUN   TestStandbyNeedNotAsk
+=== PAUSE TestStandbyNeedNotAsk
+=== RUN   TestActiveAsks
+=== PAUSE TestActiveAsks
+=== RUN   TestNumbersAreGiven
+=== PAUSE TestNumbersAreGiven
+=== RUN   TestKeeperDies
+=== PAUSE TestKeeperDies
+=== RUN   TestKernelHasRoom
+    engine_test.go:1237: at_tap: 360671
+    engine_test.go:1237: at_tunnel: 333969
+    engine_test.go:1237: to_daemons: 163
+--- PASS: TestKernelHasRoom (1.26s)
+=== CONT  TestStandbyDies
+=== CONT  TestLeftoverNumbers
+=== CONT  TestStandbyIsBehind
+=== CONT  TestActiveAsks
+=== CONT  TestNumbersAreGiven
+=== CONT  TestDrift
+=== CONT  TestLoss
+=== CONT  TestKeeperDies
+=== NAME  TestStandbyDies
+    engine_test.go:638: longest wait 636.120867ms
+--- PASS: TestStandbyDies (6.11s)
+=== CONT  TestStandbyRefuses
+=== NAME  TestStandbyIsBehind
+    engine_test.go:923: longest wait 924.265908ms
+    engine_test.go:923: longest wait 144.471µs
+    engine_test.go:923: longest wait 272.264µs
+    engine_test.go:923: longest wait 198.232µs
+--- PASS: TestStandbyIsBehind (6.18s)
+=== CONT  TestRefusedByBoth
+--- PASS: TestNumbersAreGiven (6.61s)
+=== CONT  TestStandbyNeedNotAsk
+--- PASS: TestLeftoverNumbers (6.88s)
+=== CONT  TestStandbyAsks
+--- PASS: TestRefusedByBoth (1.33s)
+=== CONT  TestServiceDies
+--- PASS: TestLoss (8.67s)
+--- PASS: TestStandbyRefuses (2.62s)
+--- PASS: TestActiveAsks (8.85s)
+=== NAME  TestKeeperDies
+    engine_test.go:1212: longest wait 3.309943053s
+--- PASS: TestKeeperDies (8.88s)
+=== NAME  TestServiceDies
+    engine_test.go:651: a new connection after 1.017075642s
+--- PASS: TestServiceDies (2.83s)
+=== NAME  TestStandbyNeedNotAsk
+    engine_test.go:1133: longest wait 659.7939ms
+--- PASS: TestStandbyNeedNotAsk (3.76s)
+--- PASS: TestStandbyAsks (5.73s)
+--- PASS: TestDrift (13.59s)
+PASS

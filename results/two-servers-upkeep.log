@@ -1,0 +1,44 @@
+  ok    10.200.0.5 is ready to take 192.168.90.30 over from 10.200.0.4, after 1.5 s
+
+The daemon beside the standby
+  ok    killed, from here: 22328 answers, 0 broken, longest wait 1.58, 268 Mbit/s
+  ok    killed, from there: 15711 answers, 0 broken, longest wait 1.70, 189 Mbit/s
+  ok    the pair is as it was
+  ok    started again, from here: 18197 answers, 0 broken, longest wait 0.06, 219 Mbit/s
+  ok    started again, from there: 22092 answers, 0 broken, longest wait 0.08, 266 Mbit/s
+  ok    the pair is as it was
+
+The daemon beside the active machine
+  ok    killed, from here: 16874 answers, 0 broken, longest wait 0.04, 203 Mbit/s
+  ok    killed, from there: 22045 answers, 0 broken, longest wait 0.05, 265 Mbit/s
+  ok    the pair is as it was
+  ok    started again, from here: 16458 answers, 0 broken, longest wait 0.07, 198 Mbit/s
+  ok    started again, from there: 20821 answers, 0 broken, longest wait 0.09, 250 Mbit/s
+  ok    the pair is as it was
+
+The active machine is moved, live, to the other worker, and back
+  ok    moved there, from here: 31307 answers, 0 broken, longest wait 0.46, 376 Mbit/s
+  ok    moved there, from there: 39251 answers, 0 broken, longest wait 0.46, 472 Mbit/s
+  ok    it runs there
+  ok    moved back, from here: 20632 answers, 0 broken, longest wait 0.47, 248 Mbit/s
+  ok    moved back, from there: 28137 answers, 0 broken, longest wait 0.47, 338 Mbit/s
+  ok    it has a standby
+
+The standby is moved
+  ok    moved, from here: 17849 answers, 0 broken, longest wait 1.09, 215 Mbit/s
+  ok    moved, from there: 20739 answers, 0 broken, longest wait 1.59, 249 Mbit/s
+  ok    there is a standby
+
+After all that, the machine dies
+  ok    dead, from here: 24832 answers, 0 broken, longest wait 1.61, 299 Mbit/s
+  ok    dead, from there: 29036 answers, 0 broken, longest wait 1.12, 349 Mbit/s
+  ok    the standby took over
+
+The one that took over is moved, live
+  ok    moved, from here: 43003 answers, 0 broken, longest wait 0.48, 517 Mbit/s
+  ok    moved, from there: 33054 answers, 0 broken, longest wait 0.47, 397 Mbit/s
+  ok    it runs there
+  ok    c1: one connection all along: 1193 sw217562-srv-standby-2 1193 1193
+  ok    c2: one connection all along: 1173 sw217562-srv-standby-2 1173 1173
+
+30 passed, 0 failed

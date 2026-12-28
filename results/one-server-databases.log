@@ -1,0 +1,15 @@
+
+The machine is killed under connections from before the standby
+  ok    10.200.0.4 is ready to take 192.168.90.20 over from 10.200.0.2, after 1.3 s
+  ok    PostgreSQL: the session and its temporary table
+  ok    Redis: every INCR once
+  ok    nginx: 48 MB over one TLS connection
+  ok    PostgreSQL has each row once
+
+Connections on which the two differ, as they are told the time
+  ok    both differ
+  ok    the standby is made anew by itself, as sw852731-db-standby-2
+  ok    PostgreSQL: the session and its temporary table
+  ok    Redis: every INCR once
+
+9 passed, 0 failed

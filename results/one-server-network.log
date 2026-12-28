@@ -1,0 +1,46 @@
+
+Everyone on the network hears a broadcast, and nobody else does
+  ok    limited broadcast reaches a2
+  ok    limited broadcast reaches a3
+  ok    limited broadcast does not reach the other network
+  ok    own broadcast reaches a2
+  ok    own broadcast reaches a3
+  ok    own broadcast does not reach the other network
+  ok    large broadcast reaches a2
+  ok    large broadcast reaches a3
+  ok    large broadcast does not reach the other network
+  ok    the other network hears itself
+  ok    and is not heard
+
+A group reaches the machines that joined it
+  ok    a member hears it
+  ok    a machine that did not join has nothing sent to its card
+  ok    a machine that did not join can send to it
+  ok    a member on the other network does not hear it
+  ok    224.0.0.0/24 reaches every card
+
+One machine cannot flood the others
+  ok    5000 at once became 106
+  ok    another machine is not held back by it
+
+An address moves between machines
+  ok    an address nobody allowed reaches nobody
+  ok    once allowed it is found without anyone announcing it
+  ok    TCP to it
+  ok    TCP from it
+  ok    the other network has the same address for itself
+  ok    after it moves, TCP reaches the new machine
+  ok    the move is told
+  ok    a machine cannot take another's own address
+  ok    a machine that hibernated has it again when it wakes
+  ok    but not when another has taken it meanwhile
+  ok    it is let go when its machine stops
+
+It goes on without its daemon, and stops when told to
+  ok    a broadcast with the daemon stopped
+  ok    and with it started again
+  ok    off: a broadcast reaches nobody
+  ok    off: the network itself works
+  ok    on again
+
+34 passed, 0 failed
