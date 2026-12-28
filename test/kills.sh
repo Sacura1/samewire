@@ -9,6 +9,7 @@ trap finish EXIT
 S="sudo samewire"
 vip=192.168.90.60
 kills=${KILLS:-10}
+lasts=$((600 + kills * 30)) # seconds; they end when the last kill is over
 image; network a
 machine srv a & machine c1 a ${THERE:+--on "$THERE"} & wait
 in_machine srv sh -c "nohup python3 -c '$(cat "$here/bulk.py")' serve >/dev/null 2>&1 &"
@@ -16,7 +17,7 @@ $S vip add "$(net a)" $vip
 in_machine srv ip address add $vip/32 dev eth0; in_machine srv arping -q -U -c 1 -I eth0 $vip
 until_ok 8 in_machine c1 ping -c 1 -W 1 $vip || no "the address does not answer"
 ask() { local out=$1; shift; in_machine c1 python3 -c "$(cat "$here/bulk.py")" ask $vip "$@" | tr -d '\r' > "$state/$out"; }
-ask small 8 3600 1000 1000 & ask upload 1 3600 200000 100 & ask download 1 3600 100 200000 &
+ask small 8 $lasts 1000 1000 & ask upload 1 $lasts 200000 100 & ask download 1 $lasts 100 200000 &
 in_machine c1 sh -c "nohup python3 -c '$(cat "$here/client.py")' $vip >/dev/null 2>&1 &"
 now() { $S standby list "$(net a)" --json | jq -r ".[0] | .state + \" \" + .active + \" \" + (.standby // \"\")"; }
 is_ready() { read -r how active standby < <(now); [ "$how" = ready ]; }
