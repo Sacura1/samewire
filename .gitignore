@@ -3,3 +3,4 @@
 /internal/guest/guest-arm64
 /dist/
 engine.test
+/virtax.test

@@ -5,7 +5,10 @@ package virtax
 import (
 	"net/netip"
 	"testing"
+	"time"
 	"unsafe"
+
+	"github.com/cilium/ebpf"
 )
 
 func TestTheNumberOfANetworkIsVirtaxs(t *testing.T) {
@@ -43,4 +46,49 @@ func TestNoAddressIsZero(t *testing.T) {
 			t.Errorf("%v is %v", none, is)
 		}
 	}
+}
+
+// What is in a map all along is in each reading of it, also while it is set
+// again and again, as virtax does with its nets.
+func TestNothingIsMissed(t *testing.T) {
+	m, err := ebpf.NewMap(&ebpf.MapSpec{Type: ebpf.Hash, KeySize: 4, ValueSize: 4, MaxEntries: 256})
+	if err != nil {
+		t.Skip("needs root: ", err)
+	}
+	defer m.Close()
+	const all = 40
+	set := func() {
+		for i := range uint32(all) {
+			_ = m.Put(i, i)
+		}
+	}
+	set()
+	stop, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				set()
+			}
+		}
+	}()
+	readings, short := 0, 0
+	for end := time.Now().Add(3 * time.Second); time.Now().Before(end); readings++ {
+		into := map[uint32]uint32{}
+		if err := each(m, into); err != nil {
+			t.Fatal(err)
+		}
+		if len(into) != all {
+			short++
+		}
+	}
+	close(stop)
+	<-stopped
+	if short > 0 {
+		t.Errorf("%d of %d readings lack something", short, readings)
+	}
+	t.Logf("%d readings", readings)
 }

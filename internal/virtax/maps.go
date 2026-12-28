@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 
 	"github.com/cilium/ebpf"
+	"golang.org/x/sys/unix"
 )
 
 // Pins is where virtax's worker keeps its maps.
@@ -164,22 +165,32 @@ func (m *Maps) Read() (*State, error) {
 	return state, nil
 }
 
-// A hash that changes while it is walked may end the walk early: it is walked again then.
+// each reads a whole hash. One that is walked key by key while it changes may
+// lack what was there all along: an entry that is set again goes to the front of
+// its bucket, behind the one who walks. In batches the kernel gives each bucket
+// whole, under its lock.
 func each[K comparable, V any](m *ebpf.Map, into map[K]V) error {
-	var err error
-	for range 5 {
+	size := 256
+	for {
 		clear(into)
-		var key K
-		var value V
-		entries := m.Iterate()
-		for entries.Next(&key, &value) {
-			into[key] = value
+		keys, values := make([]K, size), make([]V, size)
+		var at ebpf.MapBatchCursor
+		var err error
+		for err == nil {
+			var n int
+			n, err = m.BatchLookup(&at, keys, values, nil)
+			for i := range n {
+				into[keys[i]] = values[i]
+			}
 		}
-		if err = entries.Err(); err == nil {
-			return nil
+		if errors.Is(err, ebpf.ErrKeyNotExist) {
+			return nil // that was the last
 		}
+		if !errors.Is(err, unix.ENOSPC) || size > 1<<20 {
+			return err
+		}
+		size *= 4 // a bucket has more than that
 	}
-	return err
 }
 
 // Address is an IPv4 address as it lies in a packet.

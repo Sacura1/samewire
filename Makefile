@@ -23,6 +23,8 @@ test: guest
 engine-test:
 	CGO_ENABLED=0 $(GO) test -c -o engine.test ./internal/engine
 	cd internal/engine && sudo ../../engine.test -test.v -test.parallel 8
+	CGO_ENABLED=0 $(GO) test -c -o virtax.test ./internal/virtax
+	sudo ./virtax.test -test.v
 
 clean:
 	rm -f samewire internal/guest/guest-x86-64 internal/guest/guest-arm64
