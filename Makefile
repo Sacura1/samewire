@@ -14,6 +14,7 @@ guest:
 # Needs clang and libbpf's headers. The result is kept in the repository.
 generate:
 	$(GO) generate ./internal/engine
+	cat bpf/samewire.bpf.c bpf/standby.h | sha256sum | cut -d' ' -f1 > internal/engine/source.sum
 
 test: guest
 	$(GO) vet ./...
