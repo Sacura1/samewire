@@ -332,6 +332,11 @@ static __always_inline int name_worker(struct __sk_buff *skb, __u32 worker, __u3
 }
 
 /* Sends the packet to the machine at `address`, wherever it runs. */
+static __always_inline int is_here(__u64 network, __u32 address) {
+    struct virtax_net *net = bpf_map_lookup_elem(&virtax_nets, &address);
+    return net && net->kind == PLACE_HERE && net->network == network;
+}
+
 static __always_inline int deliver(struct __sk_buff *skb, __u64 network, __u32 address,
                                    int from_tunnel) {
     struct virtax_net *net = bpf_map_lookup_elem(&virtax_nets, &address);
@@ -697,7 +702,10 @@ int at_tap(struct __sk_buff *skb) {
     __u32 holder = holder_of(network, to);
     if (holder) {
         count(network, COUNT_MOVING, 1);
-        for_the_holder(skb, network, holder);
+        /* The worker it is on knows its numbers, and nobody else: what may be
+         * left here is of a machine that had the address before. */
+        if (is_here(network, holder))
+            for_the_holder(skb, network, holder);
         return deliver(skb, network, holder, 0);
     }
     if (from != own) {

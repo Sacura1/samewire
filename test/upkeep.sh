@@ -63,4 +63,11 @@ second=$(standby standby)
 killed_active() { vx machine stop "$(holder_id "$(standby active)")" --force >/dev/null 2>&1; }
 during "dead" killed_active
 is "the standby took over" "$(standby active)" "$second"
+
+section "The one that took over is moved, live"
+survivor=$(holder_id "$second"); on() { vx machine get "$survivor" --json | jq -r .on; }
+to=$([ "$(on)" = "$there_name" ] && echo "$here_name" || echo "$there_name")
+survivor_moved() { vx machine move "$survivor" --to "$to" --wait >/dev/null 2>&1; }
+during "moved" survivor_moved
+is "it runs there" "$(on)" "$to"
 for each in c1 c2; do in_machine $each grep -q ENDED /talk && no "$each: the connection from the start ended" "$(in_machine $each tail -n 2 /talk)" || ok "$each: one connection all along: $(in_machine $each tail -n 1 /talk | tr -d '\r')"; done

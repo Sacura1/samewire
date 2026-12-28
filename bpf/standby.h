@@ -1625,6 +1625,7 @@ static __noinline int for_the_holder(struct __sk_buff *skb, __u64 network, __u32
 #define ETH_P_SAMEWIRE 0x88b5 /* one of the two that are free for one's own use */
 #define SAYS_KEEPER 1         /* this worker keeps the pair */
 #define SAYS_LOOK 2           /* the labels have changed */
+#define SAYS_NUMBERS 5        /* a machine has moved, and these are its numbers in one connection */
 #define SAYS_ENDED 4          /* it keeps the pair no more: the others are to let go of it too */
 #define SAYS_AWAY 3           /* the keeper's daemon starts again, and says nothing meanwhile */
 #define AWAY_FOR (8 * NSEC)
@@ -1638,6 +1639,14 @@ struct message {
     __u64 made;
 } __attribute__((packed));
 
+struct numbers {
+    __u8 to[6], from[6];
+    __be16 kind;
+    __u16 says;
+    struct flow_key key;
+    struct skew skew;
+} __attribute__((packed));
+
 /* Run by the daemon, with a message for the packet: gives it to every other worker. */
 SEC("tc")
 int to_daemons(struct __sk_buff *skb) {
@@ -1645,6 +1654,19 @@ int to_daemons(struct __sk_buff *skb) {
     struct lan *everywhere = bpf_map_lookup_elem(&lans, &all);
     if (everywhere)
         to_workers(skb, 0, everywhere);
+    return 0;
+}
+
+static __noinline int from_mover(struct __sk_buff *skb) {
+    struct flow_key key;
+    struct skew skew;
+    if (bpf_skb_load_bytes(skb, offsetof(struct numbers, key), &key, sizeof(key)) ||
+        bpf_skb_load_bytes(skb, offsetof(struct numbers, skew), &skew, sizeof(skew)) ||
+        !is_here(key.network, key.machine))
+        return 0;
+    /* It is said several times, and what is known since is newer. */
+    skew.seen = bpf_ktime_get_ns();
+    bpf_map_update_elem(&skews, &key, &skew, BPF_NOEXIST);
     return 0;
 }
 
@@ -1656,6 +1678,8 @@ static __noinline int from_daemon(struct __sk_buff *skb, __u32 worker) {
         tell(EVENT_LOOK, 0, 0, 0, 0, 0);
         return 0;
     }
+    if (message.says == SAYS_NUMBERS)
+        return from_mover(skb);
     struct pair *pair = pair_of(message.network, message.address);
     if (pair && pair->keeper == worker && pair->made == message.made)
         pair->heard = message.says == SAYS_ENDED

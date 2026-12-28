@@ -1,0 +1,52 @@
+#!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+# Kills whatever machine has the address, KILLS times in a row, while the same
+# eleven connections are at work all along: every answer on one is a digest of
+# all that was ever said on it, so nothing can be lost, doubled or changed
+# unseen. With THERE, the name of another worker, the client runs on that.
+. "$(dirname "$0")/lib.sh"
+trap finish EXIT
+S="sudo samewire"
+vip=192.168.90.60
+kills=${KILLS:-10}
+image; network a
+machine srv a & machine c1 a ${THERE:+--on "$THERE"} & wait
+in_machine srv sh -c "nohup python3 -c '$(cat "$here/bulk.py")' serve >/dev/null 2>&1 &"
+$S vip add "$(net a)" $vip
+in_machine srv ip address add $vip/32 dev eth0; in_machine srv arping -q -U -c 1 -I eth0 $vip
+until_ok 8 in_machine c1 ping -c 1 -W 1 $vip || no "the address does not answer"
+ask() { local out=$1; shift; in_machine c1 python3 -c "$(cat "$here/bulk.py")" ask $vip "$@" | tr -d '\r' > "$state/$out"; }
+ask small 8 3600 1000 1000 & ask upload 1 3600 200000 100 & ask download 1 3600 100 200000 &
+in_machine c1 sh -c "nohup python3 -c '$(cat "$here/client.py")' $vip >/dev/null 2>&1 &"
+now() { $S standby list "$(net a)" --json | jq -r ".[0] | .state + \" \" + .active + \" \" + (.standby // \"\")"; }
+is_ready() { read -r how active standby < <(now); [ "$how" = ready ]; }
+holder() { vx machine list --json | jq -r --arg at "$1" --arg run "$run-" '.machines[] | select((.name | startswith($run)) and any(.shape.devices[]; .address == $at)) | .id'; }
+$S standby "$(net a)" $vip || no "no standby"
+
+section "$kills kills, with virtax $(vx version | cut -d' ' -f2 | tr -d ,) and $(sudo samewire doctor | grep -o 'version .*')"
+for i in $(seq "$kills"); do
+  until_ok 90 is_ready || { no "kill $i: no standby is ready" "$(now)"; break; }
+  sleep $((RANDOM % 3)).$((RANDOM % 10))
+  is_ready || { until_ok 90 is_ready || break; }
+  dead=$active; next=$standby; machine=$(holder "$dead"); began=$(date +%s.%N)
+  vx machine stop "$machine" --force >/dev/null 2>&1
+  has_moved() { read -r _ active _ < <(now); [ "$active" = "$next" ]; }
+  if until_ok 15 has_moved; then
+    sleep 4
+    waited=$(in_machine c1 cat /waits | tr -d '\r' | awk -v from="$began" '$1 > from && $2 > most { most = $2 } END { printf "%.2f", most }')
+    stuck=$(in_machine c1 cat /waits | tr -d '\r' | awk -v now="$(date +%s.%N)" '$1 > now - 1 && $2 > 3 && $3 == "port" { print $4 }' | sort -u | tr '\n' ' ')
+    if [ -n "$stuck" ]; then no "kill $i: $dead died, $next has the address, and connections still wait: $stuck"; [ -z "${WHEN_STUCK:-}" ] || . "$WHEN_STUCK"; break; fi
+    ok "kill $i: $dead died, $next went on; longest wait $waited s"; echo "$waited" >> "$state/waited"
+  else no "kill $i: $next did not take over from $dead" "$(now)"; break; fi
+  (vx machine remove "$machine" --disks all >/dev/null 2>&1) &
+done
+
+section "The connections, all open since before the first standby"
+in_machine c1 touch /stop; wait
+for each in small upload download; do grep -q "^[1-9][0-9]* answers, 0 broken" "$state/$each" && ok "$each: $(head -n 1 "$state/$each")" || no "$each" "$(cat "$state/$each")"; done
+in_machine c1 grep -q ENDED /talk && no "the talk ended" "$(in_machine c1 tail -n 2 /talk)" || ok "one that says a number ten times a second: $(in_machine c1 tail -n 1 /talk | tr -d '\r')"
+in_machine c1 cat /talk | tr -d '\r' > "$state/talk"
+awk '$1 != NR || $4 != $1 || NF != 4' "$state/talk" > "$state/wrong"
+[ -s "$state/wrong" ] && no "not every number had its own answer" "$(head -n 5 "$state/wrong")" || ok "and each of its $(wc -l < "$state/talk") numbers had its own answer"
+awk '{ if ($1 - $3 != off) print "          two were read at once around number " $1 ": " $0; off = $1 - $3 }' "$state/talk" | head -n 5
+sort -n "$state/waited" | awk '{ all[NR] = $1 } END { printf "\n%d kills: median wait %.2f s, 95th percentile %.2f s, longest %.2f s\n", NR, all[int((NR + 1) / 2)], all[int(NR * 0.95 + 0.5)], all[NR] }'

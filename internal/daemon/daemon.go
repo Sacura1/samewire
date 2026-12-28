@@ -111,6 +111,8 @@ type Daemon struct {
 	standbys map[holding]*standbyState
 	leaving  map[uint64]time.Time // pairs that no label names, by when they were made: since when
 	flowsAt  time.Time
+	here     map[virtax.Address]bool      // the machines that were here at the last look
+	moved    map[virtax.Address]time.Time // those that went to another worker, and when
 
 	labelling sync.Mutex // held while this daemon changes labels
 }
@@ -131,7 +133,7 @@ func Run(ctx context.Context, settings Settings, log *slog.Logger) error {
 		settings: settings, log: log,
 		policies: map[uint64]policy.Policy{}, problems: map[string]string{},
 		watchers: map[chan Happening]struct{}{}, asleep: map[virtax.Address][]virtax.Address{}, refresh: make(chan chan error),
-		hurry: make(chan struct{}, 1), standbys: map[holding]*standbyState{}, leaving: map[uint64]time.Time{},
+		hurry: make(chan struct{}, 1), standbys: map[holding]*standbyState{}, leaving: map[uint64]time.Time{}, moved: map[virtax.Address]time.Time{},
 	}
 	wire, err := openWire()
 	if err != nil {
@@ -374,6 +376,9 @@ func (d *Daemon) look(now time.Time) error {
 		return err
 	}
 	if err := d.keepHolders(state, now); err != nil {
+		return err
+	}
+	if err := d.handOver(state, now); err != nil {
 		return err
 	}
 	if err := d.keepPairs(state, now); err != nil {

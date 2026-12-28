@@ -958,6 +958,67 @@ func TestPairIsRemoved(t *testing.T) {
 	}
 }
 
+// A machine that has taken over is given an address whose numbers another
+// worker still has from the machine before it. Those are not to be used.
+func TestLeftoverNumbers(t *testing.T) {
+	w, c, p, s := setup(t, 2, 0, 0, 1)
+	go serve(p.listen(t, ":80"), nil)
+	go serve(s.listen(t, ":80"), nil)
+	is := w.dialAsk(c)
+	w.die(p)
+	w.must(is.ask(3000, 9000))
+	var of FlowKey
+	var skew Skew
+	left := 0
+	for entries := s.on.engine.Skews.Iterate(); entries.Next(&of, &skew); left++ {
+		skew.Clock += 5000
+		skew.Seq += 100000
+		w.must(c.on.engine.Skews.Put(of, skew))
+	}
+	if left == 0 {
+		t.Fatal("the one that took over has no numbers of its own")
+	}
+	for _, each := range w.workers {
+		w.must(each.engine.Holders.Put(pairKey, Holder{Machine: uint32(s.address), Since: monotonic(), Seen: monotonic()}))
+		w.must(each.engine.Pairs.Delete(pairKey))
+	}
+	is.slowest = 0
+	for range 50 {
+		w.must(is.ask(3000, 30000))
+	}
+	if is.slowest > time.Second {
+		t.Errorf("a wait of %v", is.slowest)
+	}
+}
+
+// Numbers are taken by the worker that has the machine, and by no other.
+func TestNumbersAreGiven(t *testing.T) {
+	w, _, p, s := setup(t, 2, 0, 0, 1)
+	for _, machine := range []*box{p, s} {
+		of := FlowKey{Network: pairKey.Network, Address: pairKey.Address, Client: 7, Port: 8, ClientPort: 9, Machine: uint32(machine.address)}
+		want := Skew{Seq: 1, Clock: 2, Sent: 3, Stamp: 4, Is: 5, Got: 6}
+		var got Skew
+		var err error
+		for range 20 { // the daemon says it again and again too
+			w.must(in(w.workers[1].space, func() error { return w.workers[1].engine.Give(of, want) }))
+			time.Sleep(50 * time.Millisecond)
+			if err = w.workers[0].engine.Skews.Lookup(of, &got); err == nil {
+				break
+			}
+		}
+		if machine == s {
+			if err == nil {
+				t.Error("a worker took the numbers of a machine that is not there")
+			}
+			continue
+		}
+		w.must(err)
+		if got.Seen = 0; got != want {
+			t.Errorf("got %+v, not %+v", got, want)
+		}
+	}
+}
+
 // The worker that keeps the pair goes away, and the standby with it.
 func TestKeeperDies(t *testing.T) {
 	w, c, p, s := setup(t, 2, 0, 0, 1)

@@ -37,6 +37,7 @@ const (
 	keeperLooks   = 5 * time.Second         // it has seen by then that the label has changed
 	dismissing    = 20 * time.Second        // for as long, and as often, one is tried to be removed
 
+	movedFor    = 3 * time.Second // the numbers of a moved machine are said again and again
 	flowsEvery  = 20 * time.Second
 	apartEvery  = 5 * time.Second
 	flowsOver   = 2 * time.Minute // what has ended is kept this long
@@ -237,8 +238,10 @@ func (d *Daemon) putPair(key engine.MovingKey, label policy.Standby, is *standby
 	}
 	if next.Mode == engine.PairLive {
 		is.live = now
-		if next.Keeper == uint32(d.state.Config.Underlay) {
-			d.forgetNumbers(next.Machine[1])
+		d.forgetNumbers(next.Machine[1])
+		active := virtax.Address(next.Machine[0])
+		if _, moving := d.moved[active]; !moving && d.state.Nets[active].Kind != virtax.Here {
+			d.forgetNumbers(next.Machine[0]) // its own worker has them
 		}
 	}
 	if err := d.engine.Pairs.Put(key, next); err != nil {
@@ -262,6 +265,47 @@ func (d *Daemon) forgetNumbers(machine uint32) {
 	for _, of := range old {
 		_ = d.engine.Skews.Delete(of)
 	}
+}
+
+// handOver gives the numbers of machines that were moved live to the workers
+// they are on now. Those that have taken over cannot be understood without.
+func (d *Daemon) handOver(state *virtax.State, now time.Time) error {
+	here := map[virtax.Address]bool{}
+	for machine, net := range state.Nets {
+		if net.Kind == virtax.Here {
+			here[machine] = true
+			delete(d.moved, machine)
+		} else if d.here[machine] {
+			d.moved[machine] = now
+		}
+	}
+	d.here = here
+	if len(d.moved) == 0 {
+		return nil
+	}
+	var of engine.FlowKey
+	var skew engine.Skew
+	var given []engine.FlowKey
+	for entries := d.engine.Skews.Iterate(); entries.Next(&of, &skew); {
+		since, moved := d.moved[virtax.Address(of.Machine)]
+		if !moved {
+			continue
+		}
+		if now.Sub(since) > movedFor {
+			given = append(given, of)
+		} else if err := d.engine.Give(of, skew); err != nil {
+			return fmt.Errorf("handing over a moved machine's connections: %w", err)
+		}
+	}
+	for _, of := range given {
+		_ = d.engine.Skews.Delete(of)
+	}
+	for machine, since := range d.moved {
+		if now.Sub(since) > movedFor {
+			delete(d.moved, machine)
+		}
+	}
+	return nil
 }
 
 // meet asks a standby that has just come how far it is in the connections it

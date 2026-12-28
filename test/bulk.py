@@ -3,8 +3,10 @@
 #                          on that connection, repeated for as long as was asked
 # bulk.py ask ADDRESS CONNECTIONS SECONDS SEND WANT
 #                          checks every byte of every answer, on connections
-#                          that are opened once and never again
-import hashlib, socket, struct, sys, threading, time
+#                          that are opened once and never again; ends sooner
+#                          when there is a file /stop, and keeps in /waits
+#                          when it waited for more than 0.3 s
+import hashlib, os, socket, struct, sys, threading, time
 
 PORT = 5003
 
@@ -43,6 +45,7 @@ def serve():
 
 
 def ask(address, connections, seconds, send, want):
+    since = [None] * connections
     said, longest, wrong, moved = [0] * connections, [0.0] * connections, [], [0] * connections
 
     def one(i):
@@ -50,15 +53,19 @@ def ask(address, connections, seconds, send, want):
         try:
             c = socket.create_connection((address, PORT), 10)
             c.settimeout(30)
+            ports[i] = c.getsockname()[1]
             c.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            while time.time() < end:
+            while time.time() < end and not os.path.exists("/stop"):
                 body = struct.pack("!I", n) * (send // 4)
                 head = struct.pack("!II", len(body), want)
                 told.update(head + body)
-                began = time.time()
+                began = since[i] = time.time()
                 c.sendall(head + body)
                 got = take(c, 32 * (want // 32 + 1))
-                longest[i] = max(longest[i], time.time() - began)
+                since[i], waited = None, time.time() - began
+                longest[i] = max(longest[i], waited)
+                if waited > 0.3:
+                    waits.write("%.3f %.3f\n" % (began + waited, waited))
                 if got != told.digest() * (want // 32 + 1):
                     raise ValueError("a wrong answer")
                 n += 1
@@ -69,6 +76,16 @@ def ask(address, connections, seconds, send, want):
         except Exception as e:
             wrong.append("connection %d after %d answers: %s %s" % (i, n, type(e).__name__, e))
 
+    def look():  # at those that still wait
+        while True:
+            time.sleep(0.5)
+            now = time.time()
+            for i, began in enumerate(list(since)):
+                if began and now - began > 0.3:
+                    waits.write("%.3f %.3f port %d\n" % (now, now - began, ports[i]))
+
+    waits, ports = open("/waits", "a", buffering=1), [0] * connections
+    threading.Thread(target=look, daemon=True).start()
     end = time.time() + seconds
     threads = [threading.Thread(target=one, args=(i,)) for i in range(connections)]
     for t in threads:

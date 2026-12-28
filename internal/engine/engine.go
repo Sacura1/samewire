@@ -84,22 +84,39 @@ const (
 
 // What one worker's daemon says to the others.
 const (
-	SaysKeeper = 1
-	SaysLook   = 2
-	SaysAway   = 3
-	SaysEnded  = 4
+	SaysKeeper  = 1
+	SaysLook    = 2
+	SaysAway    = 3
+	SaysEnded   = 4
+	saysNumbers = 5
 )
+
+// Give gives the worker that a machine has moved to its numbers in one connection.
+func (e *Engine) Give(of FlowKey, skew Skew) error {
+	return e.say(saysNumbers, struct {
+		Of   FlowKey
+		Skew Skew
+	}{of, skew})
+}
 
 // Say gives the other workers' daemons a message.
 func (e *Engine) Say(what uint16, network uint64, address uint32, made uint64) error {
-	frame := make([]byte, 36)
+	return e.say(what, struct {
+		Address       uint32
+		Network, Made uint64
+	}{address, network, made})
+}
+
+func (e *Engine) say(what uint16, body any) error {
+	frame := make([]byte, 16, 96)
 	frame[0], frame[6] = 2, 2
 	binary.BigEndian.PutUint16(frame[12:], 0x88b5)
 	binary.NativeEndian.PutUint16(frame[14:], what)
-	binary.NativeEndian.PutUint32(frame[16:], address)
-	binary.NativeEndian.PutUint64(frame[20:], network)
-	binary.NativeEndian.PutUint64(frame[28:], made)
-	_, err := e.ToDaemons.Run(&ebpf.RunOptions{Data: frame})
+	frame, err := binary.Append(frame, binary.NativeEndian, body)
+	if err != nil {
+		return err
+	}
+	_, err = e.ToDaemons.Run(&ebpf.RunOptions{Data: frame})
 	return err
 }
 
