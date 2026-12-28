@@ -33,6 +33,8 @@
 #define BLOCK 4096
 #define RING 32
 #define MOST_SUMS (65536 / BLOCK + 2)
+#define TAIL 1024 /* how much of the last a machine has said is kept */
+#define CHUNK 64
 
 /* When something is sent again because one of the two has not answered it, and
  * the other has: after how many times that one is given up, and how long after
@@ -133,6 +135,33 @@ struct said {
     __u32 mix;
     __u32 begun;
 };
+
+/* The last a machine has said on a connection, from `low` to `end`, each byte at
+ * its place in the client's numbers. The sums need a whole block, and what two
+ * machines say in little is to be compared as well. */
+struct tail {
+    __u32 low;
+    __u32 end;
+    __u8 bytes[TAIL + CHUNK];
+};
+
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __uint(max_entries, 2 * MOST_FLOWS);
+    __uint(map_flags, BPF_F_NO_PREALLOC);
+    __type(key, struct flow_key);
+    __type(value, struct tail);
+} tails SEC(".maps");
+
+/* One that has taken over and has not yet said all that the client heard from
+ * the dead one: whose tail that is to be compared with. */
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __uint(max_entries, MOST_FLOWS);
+    __uint(map_flags, BPF_F_NO_PREALLOC);
+    __type(key, struct flow_key);
+    __type(value, __u32);
+} owed SEC(".maps");
 
 struct side {
     __u32 is;
@@ -268,8 +297,10 @@ struct room {
         __u64 network;
         __u32 address, client, target, machine;
         __u32 what, confirm, window, shown, other_got;
-        __u32 active, bare_ack, summed;
+        __u32 active, bare_ack, summed, differs;
     } saying;
+    struct flow_key tail_key;
+    struct tail tail; /* a new one: always empty */
     struct flow_key speaker;
     struct bpf_tunnel_key tunnel;
     struct {
@@ -714,6 +745,154 @@ static __always_inline int differs(struct room *room, struct side *mine, struct 
     return apart;
 }
 
+struct noting {
+    struct __sk_buff *skb;
+    struct room *room;
+    struct tail *tail;
+    __u32 at, end;
+    __u32 lies; /* where the byte `at` does, in the packet */
+    __u32 result;
+};
+
+/* In this order, for the processor that reads it at the same time. */
+static __always_inline void set_now(__u32 *at, __u32 value) {
+    barrier();
+    *(volatile __u32 *)at = value;
+    barrier();
+}
+
+static __always_inline __u32 next_chunk(struct noting *is) {
+    __u32 left = is->end - is->at, take = CHUNK - (is->at & (CHUNK - 1));
+    if ((__s32)left <= 0)
+        return 0;
+    return take < left ? take : left;
+}
+
+static long keep_chunk(__u32 i, struct noting *is) {
+    __u32 take = next_chunk(is), place = is->at & (TAIL - 1);
+    if (take < 1 || take > CHUNK)
+        return 1;
+    if (bpf_skb_load_bytes(is->skb, is->lies, &is->tail->bytes[place], take)) {
+        is->result = 1;
+        return 1;
+    }
+    is->at += take;
+    is->lies += take;
+    return 0;
+}
+
+static long compare_chunk(__u32 i, struct noting *is) {
+    __u32 take = next_chunk(is), place = is->at & (TAIL - 1);
+    if (take < 1 || take > CHUNK)
+        return 1;
+    __u8 *piece = is->room->piece;
+    if (bpf_skb_load_bytes(is->skb, is->lies, piece, take))
+        return 1;
+    for (__u32 k = 0; k < CHUNK; k++) {
+        if (k >= take)
+            break;
+        if (piece[k] != is->tail->bytes[place + k]) {
+            is->result = 1;
+            return 1;
+        }
+    }
+    is->at += take;
+    is->lies += take;
+    return 0;
+}
+
+/* Whether the segment at hand has a byte that is not the one that the other
+ * machine has said in that place. */
+static __noinline int tells_other(struct __sk_buff *skb, __u32 machine) {
+    struct room *room = the_room();
+    if (!room)
+        return 0;
+    struct segment *is = &room->segment;
+    room->tail_key = is->key;
+    room->tail_key.machine = machine;
+    struct tail *theirs = bpf_map_lookup_elem(&tails, &room->tail_key);
+    if (!theirs || is->length < 1 || is->length > 65535)
+        return 0;
+    __u32 from = SEQ_MOST(is->seq, theirs->low), end = SEQ_LEAST(is->seq + is->length, theirs->end);
+    if (!SEQ_AFTER(end, from) || end - from > TAIL)
+        return 0;
+    struct noting noting = {
+        .skb = skb, .room = room, .tail = theirs, .at = from, .end = end,
+        .lies = is->at + is->head + (from - is->seq),
+    };
+    bpf_loop(TAIL / CHUNK + 1, compare_chunk, &noting, 0);
+    /* Unless that was written over in the meantime. */
+    return noting.result && !SEQ_AFTER(*(volatile __u32 *)&theirs->low, from);
+}
+
+/* Keeps what is new in the segment at hand as the last its machine has said. */
+static __noinline int keep_tail(struct __sk_buff *skb, __u32 machine) {
+    struct room *room = the_room();
+    if (!room)
+        return 0;
+    struct segment *is = &room->segment;
+    if (is->length < 1 || is->length > 65535)
+        return 0;
+    room->tail_key = is->key;
+    room->tail_key.machine = machine;
+    struct tail *mine = bpf_map_lookup_elem(&tails, &room->tail_key);
+    if (!mine) {
+        room->tail.low = room->tail.end = is->seq;
+        bpf_map_update_elem(&tails, &room->tail_key, &room->tail, BPF_NOEXIST);
+        mine = bpf_map_lookup_elem(&tails, &room->tail_key);
+        if (!mine)
+            return 0;
+    }
+    __u32 end = is->seq + is->length;
+    if (SEQ_AFTER(is->seq, mine->end)) {
+        /* Something was missed. */
+        set_now(&mine->low, is->seq);
+        mine->end = is->seq;
+    }
+    if (!SEQ_AFTER(end, mine->end))
+        return 0;
+    __u32 from = SEQ_MOST(mine->end, end - TAIL);
+    if (SEQ_AFTER(end - TAIL, mine->low))
+        set_now(&mine->low, end - TAIL);
+    struct noting noting = {
+        .skb = skb, .room = room, .tail = mine, .at = from, .end = end,
+        .lies = is->at + is->head + (from - is->seq),
+    };
+    bpf_loop(TAIL / CHUNK + 1, keep_chunk, &noting, 0);
+    if (noting.result)
+        set_now(&mine->low, end);
+    set_now(&mine->end, end);
+    return 0;
+}
+
+/* The client has heard something else from the machine that died. It is told
+ * that this connection is over, at the byte it waits for. */
+static __always_inline void break_it(struct room *room, __u32 seq) {
+    want_word(room, 4, seq);
+    room->want[13] = TCP_RST | TCP_ACK;
+}
+
+/* Whether one that has taken over says something else than the dead one had. */
+static __noinline int owes_other(struct __sk_buff *skb, __u32 machine) {
+    struct room *room = the_room();
+    if (!room)
+        return 0;
+    struct segment *is = &room->segment;
+    room->own = is->key;
+    room->own.machine = machine;
+    __u32 *whose = bpf_map_lookup_elem(&owed, &room->own);
+    if (!whose || is->length < 1)
+        return 0;
+    if (tells_other(skb, *whose))
+        return 1;
+    struct tail *theirs = bpf_map_lookup_elem(&tails, &room->tail_key);
+    if (!theirs || !SEQ_AFTER(theirs->end, is->seq + is->length)) {
+        bpf_map_delete_elem(&tails, &room->tail_key);
+        bpf_map_delete_elem(&owed, &room->own);
+    }
+    return 0;
+}
+
 /* ---- the machines' own numbers ---- */
 
 /* What a machine with a skew is given: the client's numbers made its own. */
@@ -973,8 +1152,11 @@ static __noinline int to_pair(struct __sk_buff *skb, __u64 network, __u32 addres
         if (!flow || flow->made != pair->made || !(flow->is & FLOW_OPENED) || flow->opened != is->end) {
             key.machine = pair->machine[0];
             bpf_map_delete_elem(&skews, &key);
+            bpf_map_delete_elem(&tails, &key);
             key.machine = pair->machine[1];
             bpf_map_delete_elem(&skews, &key);
+            bpf_map_delete_elem(&tails, &key);
+            bpf_map_delete_elem(&owed, &key);
             int passed = mode == PAIR_LIVE && never_agrees(room, &is->key, pair->made);
             flow = new_flow(room, &is->key, pair->made, FLOW_OPENED | (passed ? FLOW_APART : 0), is->end);
             if (flow)
@@ -1191,6 +1373,22 @@ static __noinline int from_pair(struct __sk_buff *skb, __u64 network, __u32 addr
         me->start = skew ? skew->seq : given;
     }
 
+    room->saying.differs = 0;
+    if (is->length && !(flow->is & FLOW_OVER)) {
+        keep_tail(skb, machine);
+        /* The active one alone may be the one that was there from the start: it
+         * is right, whatever the standby had said. */
+        if (mode != PAIR_ALONE || mine)
+            room->saying.differs = tells_other(skb, pair->machine[!mine]);
+        if (mode == PAIR_ALONE && (room->saying.differs || (mine == active && owes_other(skb, machine)))) {
+            struct skew *skew = bpf_map_lookup_elem(&skews, key);
+            break_it(room, skew && skew->is & SKEW_GOT ? skew->got : is->seq);
+            if (!put_wanted(skb) && !from_machine(skb, machine))
+                send_clone(skb, network, target, 0);
+            return TC_ACT_SHOT;
+        }
+    }
+
     /* What it says is summed before the lock is taken: one machine's packets
      * of one connection come one after the other. */
     int summed = 0;
@@ -1341,7 +1539,7 @@ __noinline int decide(void) {
         me->window = is->window;
         me->stamp = is->stamp;
         me->stamped = clock;
-        if (summed && !(flow->is & FLOW_OVER) && differs(room, me, other))
+        if (!alone && !(flow->is & FLOW_OVER) && ((summed && differs(room, me, other)) || room->saying.differs))
             what |= NOW_APART;
         if (what & NOW_APART) {
             flow->is |= FLOW_APART;
@@ -1612,6 +1810,7 @@ static __always_inline int has_skew(struct __sk_buff *skb, __u64 network, __u32 
     room->segment.key = key;
     if ((room->segment.flags & (TCP_SYN | TCP_ACK)) == TCP_SYN) {
         bpf_map_delete_elem(&skews, &key);
+        bpf_map_delete_elem(&owed, &key);
         return 0;
     }
     return 1;
@@ -1619,8 +1818,14 @@ static __always_inline int has_skew(struct __sk_buff *skb, __u64 network, __u32 
 
 static __noinline int for_the_client(struct __sk_buff *skb, __u64 network, __u32 machine) {
     __u32 seq = 0;
-    if (has_skew(skb, network, machine, 1, &seq) && as_the_clients(skb, machine) > 0)
+    if (has_skew(skb, network, machine, 1, &seq) && as_the_clients(skb, machine) > 0) {
+        struct room *room = the_room();
+        if (room && owes_other(skb, machine)) {
+            struct skew *skew = bpf_map_lookup_elem(&skews, &room->own);
+            break_it(room, skew && skew->is & SKEW_GOT ? skew->got : room->segment.seq);
+        }
         put_wanted(skb);
+    }
     return seq;
 }
 

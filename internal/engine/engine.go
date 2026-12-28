@@ -49,6 +49,7 @@ type (
 	Flow      = bpfFlow
 	FlowKey   = bpfFlowKey
 	Skew      = bpfSkew
+	Tail      = bpfTail
 )
 
 // What an event tells.

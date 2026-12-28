@@ -52,6 +52,7 @@ type standbyState struct {
 	made    uint64
 	live    time.Time // since when the programs know both
 	told    uint64    // the pair whose takeover was told
+	owed    uint64    // and the one of which it was noted what the client had heard
 	failed  int
 	next    time.Time // not before this is another made
 	why     string    // there is none
@@ -310,6 +311,21 @@ func (d *Daemon) forgetNumbers(machine uint32) {
 	}
 	for _, of := range old {
 		_ = d.engine.Skews.Delete(of)
+		_ = d.engine.Tails.Delete(of)
+		_ = d.engine.Owed.Delete(of)
+	}
+}
+
+// owe has all that a machine says after it has taken over compared with what
+// the dead one had, until it is past that. The pair, and its flows, end before.
+func (d *Daemon) owe(label policy.Standby) {
+	var of engine.FlowKey
+	var flow engine.Flow
+	for entries := d.engine.Flows.Iterate(); entries.Next(&of, &flow); {
+		if flow.Made == label.Made && flow.Is&engine.FlowOver == 0 {
+			of.Machine = key32(label.Standby)
+			_ = d.engine.Owed.Put(of, key32(label.Active))
+		}
 	}
 }
 
@@ -661,6 +677,10 @@ func (d *Daemon) endPair(network policy.Policy, label policy.Standby, is *standb
 	if tookOver && d.engine != nil {
 		clock := monotonic()
 		_ = d.engine.Holders.Put(key, engine.Holder{Machine: key32(label.Standby), Since: clock, Seen: clock})
+		if is.owed != label.Made {
+			is.owed = label.Made
+			d.owe(label)
+		}
 	}
 	d.mutex.Unlock()
 
@@ -785,6 +805,44 @@ func (d *Daemon) forgetFlows(state *virtax.State, now time.Time) {
 	}
 	for _, of := range skews {
 		_ = d.engine.Skews.Delete(of)
+	}
+	d.forgetTails()
+}
+
+// forgetTails drops what machines have said last, once nothing is compared with it.
+func (d *Daemon) forgetTails() {
+	needed := map[engine.FlowKey]bool{}
+	var of engine.FlowKey
+	var flow engine.Flow
+	for entries := d.engine.Flows.Iterate(); entries.Next(&of, &flow); {
+		for _, machine := range d.pairMachines(flow.Made) {
+			of.Machine = machine
+			needed[of] = true
+		}
+	}
+	var whose uint32
+	var skew engine.Skew
+	var old []engine.FlowKey
+	for entries := d.engine.Owed.Iterate(); entries.Next(&of, &whose); {
+		if d.engine.Skews.Lookup(of, &skew) != nil {
+			old = append(old, of)
+			continue
+		}
+		of.Machine = whose
+		needed[of] = true
+	}
+	for _, of := range old {
+		_ = d.engine.Owed.Delete(of)
+	}
+	old = nil
+	var tail engine.Tail
+	for entries := d.engine.Tails.Iterate(); entries.Next(&of, &tail); {
+		if !needed[of] {
+			old = append(old, of)
+		}
+	}
+	for _, of := range old {
+		_ = d.engine.Tails.Delete(of)
 	}
 }
 

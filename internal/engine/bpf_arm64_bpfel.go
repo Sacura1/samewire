@@ -186,7 +186,11 @@ type bpfRoom struct {
 		Active   uint32
 		BareAck  uint32
 		Summed   uint32
+		Differs  uint32
+		_        [4]byte
 	}
+	TailKey bpfFlowKey
+	Tail    bpfTail
 	Speaker bpfFlowKey
 	Tunnel  struct {
 		_           structs.HostLayout
@@ -309,6 +313,13 @@ type bpfSkew struct {
 	Unused uint32
 }
 
+type bpfTail struct {
+	_     structs.HostLayout
+	Low   uint32
+	End   uint32
+	Bytes [1088]uint8
+}
+
 type bpfVirtaxConfig struct {
 	_        structs.HostLayout
 	Gateway  uint32
@@ -346,12 +357,14 @@ const (
 	bpfMapGroups       = "groups"
 	bpfMapHolders      = "holders"
 	bpfMapLans         = "lans"
+	bpfMapOwed         = "owed"
 	bpfMapPairs        = "pairs"
 	bpfMapPorts        = "ports"
 	bpfMapRooms        = "rooms"
 	bpfMapServices     = "services"
 	bpfMapSettings     = "settings"
 	bpfMapSkews        = "skews"
+	bpfMapTails        = "tails"
 	bpfMapVirtaxConfig = "virtax_config"
 	bpfMapVirtaxNets   = "virtax_nets"
 	bpfMapVirtaxTaps   = "virtax_taps"
@@ -420,12 +433,14 @@ type bpfMapSpecs struct {
 	Groups       *ebpf.MapSpec `ebpf:"groups"`
 	Holders      *ebpf.MapSpec `ebpf:"holders"`
 	Lans         *ebpf.MapSpec `ebpf:"lans"`
+	Owed         *ebpf.MapSpec `ebpf:"owed"`
 	Pairs        *ebpf.MapSpec `ebpf:"pairs"`
 	Ports        *ebpf.MapSpec `ebpf:"ports"`
 	Rooms        *ebpf.MapSpec `ebpf:"rooms"`
 	Services     *ebpf.MapSpec `ebpf:"services"`
 	Settings     *ebpf.MapSpec `ebpf:"settings"`
 	Skews        *ebpf.MapSpec `ebpf:"skews"`
+	Tails        *ebpf.MapSpec `ebpf:"tails"`
 	VirtaxConfig *ebpf.MapSpec `ebpf:"virtax_config"`
 	VirtaxNets   *ebpf.MapSpec `ebpf:"virtax_nets"`
 	VirtaxTaps   *ebpf.MapSpec `ebpf:"virtax_taps"`
@@ -466,12 +481,14 @@ type bpfMaps struct {
 	Groups       *ebpf.Map `ebpf:"groups"`
 	Holders      *ebpf.Map `ebpf:"holders"`
 	Lans         *ebpf.Map `ebpf:"lans"`
+	Owed         *ebpf.Map `ebpf:"owed"`
 	Pairs        *ebpf.Map `ebpf:"pairs"`
 	Ports        *ebpf.Map `ebpf:"ports"`
 	Rooms        *ebpf.Map `ebpf:"rooms"`
 	Services     *ebpf.Map `ebpf:"services"`
 	Settings     *ebpf.Map `ebpf:"settings"`
 	Skews        *ebpf.Map `ebpf:"skews"`
+	Tails        *ebpf.Map `ebpf:"tails"`
 	VirtaxConfig *ebpf.Map `ebpf:"virtax_config"`
 	VirtaxNets   *ebpf.Map `ebpf:"virtax_nets"`
 	VirtaxTaps   *ebpf.Map `ebpf:"virtax_taps"`
@@ -487,12 +504,14 @@ func (m *bpfMaps) Close() error {
 		m.Groups,
 		m.Holders,
 		m.Lans,
+		m.Owed,
 		m.Pairs,
 		m.Ports,
 		m.Rooms,
 		m.Services,
 		m.Settings,
 		m.Skews,
+		m.Tails,
 		m.VirtaxConfig,
 		m.VirtaxNets,
 		m.VirtaxTaps,

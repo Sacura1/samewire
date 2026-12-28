@@ -9,8 +9,14 @@ log = open("/talk", "w", buffering=1)
 while True:
     n += 1
     try:
-        c.sendall(b"%d" % n)
-        log.write("%d %s\n" % (n, c.recv(999).decode()))
+        c.sendall(b"%d\n" % n)
+        said = b""
+        while not said.endswith(b"\n"):
+            more = c.recv(999)
+            if not more:
+                raise OSError("closed")
+            said += more
+        log.write("%d %s" % (n, said.decode()))
     except OSError as e:
         log.write("ENDED %s\n" % e)
         break

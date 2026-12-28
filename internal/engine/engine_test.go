@@ -728,6 +728,85 @@ func TestDriftIsOneConnectionsAlone(t *testing.T) {
 	}
 }
 
+// The standby reads two messages at once that the active one read one by one,
+// and so says something else, and less. The active one dies before enough has
+// been said to see it in the sums. The client is not to hear a wrong byte.
+func TestDriftInLittle(t *testing.T) {
+	for _, how := range []string{"in the pair", "after the pair"} {
+		t.Run(how, func(t *testing.T) {
+			w, c, p, s := setup(t, 2, 1, 0, 1)
+			byReads := func(listener net.Listener, slow bool) {
+				for {
+					connection, err := listener.Accept()
+					if err != nil {
+						return
+					}
+					go func() {
+						said := make([]byte, 1000)
+						for count := 1; ; count++ {
+							if slow && count == 5 {
+								time.Sleep(2500 * time.Millisecond)
+							}
+							n, err := connection.Read(said)
+							if err != nil {
+								return
+							}
+							_, _ = fmt.Fprintf(connection, "the server %d %s", count, said[:n])
+						}
+					}()
+				}
+			}
+			go byReads(p.listen(t, ":80"), false)
+			go byReads(s.listen(t, ":80"), true)
+			connection, err := c.dial(theVIP+":80", 5*time.Second)
+			w.must(err)
+			defer connection.Close()
+			ask := func(n int) error {
+				_ = connection.SetDeadline(time.Now().Add(9 * time.Second))
+				_, _ = fmt.Fprintf(connection, "%d", n)
+				got := make([]byte, 100)
+				k, err := connection.Read(got)
+				if err != nil {
+					return err
+				}
+				if want := fmt.Sprintf("the server %d %d", n, n); string(got[:k]) != want {
+					return fmt.Errorf("%w: %q and not %q", errWrong, got[:k], want)
+				}
+				return nil
+			}
+			for n := 1; n <= 7; n++ {
+				w.must(ask(n))
+			}
+			time.Sleep(100 * time.Millisecond)
+			w.expect(s.on, 0, PairLive)
+			if apart, _ := w.flowsApart(s.on); apart != 0 {
+				t.Error("it is known too soon that they differ")
+			}
+			w.die(p)
+			if how == "after the pair" {
+				var of FlowKey
+				var flow Flow
+				for entries := s.on.engine.Flows.Iterate(); entries.Next(&of, &flow); {
+					of.Machine = uint32(s.address)
+					w.must(s.on.engine.Owed.Put(of, uint32(p.address)))
+				}
+				for _, each := range w.workers {
+					w.must(each.engine.Holders.Put(pairKey, Holder{Machine: uint32(s.address), Since: monotonic(), Seen: monotonic()}))
+					w.must(each.engine.Pairs.Delete(pairKey))
+				}
+			}
+			began := time.Now()
+			for n := 8; n < 12 && err == nil; n++ {
+				err = ask(n)
+			}
+			if err == nil || errors.Is(err, errWrong) || errors.Is(err, os.ErrDeadlineExceeded) {
+				t.Errorf("a connection that differs was not ended: %v", err)
+			}
+			t.Logf("after %v: %v", time.Since(began), err)
+		})
+	}
+}
+
 func TestClosing(t *testing.T) {
 	for _, first := range []string{"client", "server"} {
 		t.Run(first, func(t *testing.T) {

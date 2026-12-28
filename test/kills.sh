@@ -46,7 +46,6 @@ in_machine c1 touch /stop; wait
 for each in small upload download; do grep -q "^[1-9][0-9]* answers, 0 broken" "$state/$each" && ok "$each: $(head -n 1 "$state/$each")" || no "$each" "$(cat "$state/$each")"; done
 in_machine c1 grep -q ENDED /talk && no "the talk ended" "$(in_machine c1 tail -n 2 /talk)" || ok "one that says a number ten times a second: $(in_machine c1 tail -n 1 /talk | tr -d '\r')"
 in_machine c1 cat /talk | tr -d '\r' > "$state/talk"
-awk '$1 != NR || $4 != $1 || NF != 4' "$state/talk" > "$state/wrong"
+awk '$1 != NR || $3 != $1 || $4 != $1 || NF != 4' "$state/talk" > "$state/wrong"
 [ -s "$state/wrong" ] && no "not every number had its own answer" "$(head -n 5 "$state/wrong")" || ok "and each of its $(wc -l < "$state/talk") numbers had its own answer"
-awk '{ if ($1 - $3 != off) print "          two were read at once around number " $1 ": " $0; off = $1 - $3 }' "$state/talk" | head -n 5
 sort -n "$state/waited" | awk '{ all[NR] = $1 } END { printf "\n%d kills: median wait %.2f s, 95th percentile %.2f s, longest %.2f s\n", NR, all[int((NR + 1) / 2)], all[int(NR * 0.95 + 0.5)], all[NR] }'

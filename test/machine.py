@@ -30,8 +30,13 @@ def talk(connection):
         said = connection.recv(1000)
         if not said:
             return
-        count += 1
-        connection.sendall(b"%s %d %s" % (socket.gethostname().encode(), count, said))
+        # What ends with a line's end is lines, each with its own answer, however
+        # many come at once; anything else is answered as it is read.
+        while said.count(b"\n") and not said.endswith(b"\n"):
+            said += connection.recv(1000)
+        for each in said.splitlines(True):
+            count += 1
+            connection.sendall(b"%s %d %s" % (socket.gethostname().encode(), count, each))
 
 
 def serve():
