@@ -21,6 +21,7 @@ ask small 8 $lasts 1000 1000 & ask upload 1 $lasts 200000 100 & ask download 1 $
 in_machine c1 sh -c "nohup python3 -c '$(cat "$here/client.py")' $vip >/dev/null 2>&1 &"
 now() { $S standby list "$(net a)" --json | jq -r ".[0] | .state + \" \" + .active + \" \" + (.standby // \"\")"; }
 is_ready() { read -r how active standby < <(now); [ "$how" = ready ]; }
+clock() { in_machine c1 python3 -c 'import time; print(time.time())' | tr -d '\r'; } # the waits are timed by this one, and another server's may differ
 holder() { vx machine list --json | jq -r --arg at "$1" --arg run "$run-" '.machines[] | select((.name | startswith($run)) and any(.shape.devices[]; .address == $at)) | .id'; }
 $S standby "$(net a)" $vip || no "no standby"
 
@@ -29,13 +30,13 @@ for i in $(seq "$kills"); do
   until_ok 90 is_ready || { no "kill $i: no standby is ready" "$(now)"; break; }
   sleep $((RANDOM % 3)).$((RANDOM % 10))
   is_ready || { until_ok 90 is_ready || break; }
-  dead=$active; next=$standby; machine=$(holder "$dead"); began=$(date +%s.%N)
+  dead=$active; next=$standby; machine=$(holder "$dead"); began=$(clock)
   vx machine stop "$machine" --force >/dev/null 2>&1
   has_moved() { read -r _ active _ < <(now); [ "$active" = "$next" ]; }
   if until_ok 15 has_moved; then
     sleep 4
     waited=$(in_machine c1 cat /waits | tr -d '\r' | awk -v from="$began" '$1 > from && $2 > most { most = $2 } END { printf "%.2f", most }')
-    stuck=$(in_machine c1 cat /waits | tr -d '\r' | awk -v now="$(date +%s.%N)" '$1 > now - 1 && $2 > 3 && $3 == "port" { print $4 }' | sort -u | tr '\n' ' ')
+    stuck=$(in_machine c1 cat /waits | tr -d '\r' | awk -v now="$(clock)" '$1 > now - 1 && $2 > 3 && $3 == "port" { print $4 }' | sort -u | tr '\n' ' ')
     if [ -n "$stuck" ]; then no "kill $i: $dead died, $next has the address, and connections still wait: $stuck"; [ -z "${WHEN_STUCK:-}" ] || . "$WHEN_STUCK"; break; fi
     ok "kill $i: $dead died, $next went on; longest wait $waited s"; echo "$waited" >> "$state/waited"
   else no "kill $i: $next did not take over from $dead" "$(now)"; break; fi
