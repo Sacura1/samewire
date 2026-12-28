@@ -71,3 +71,14 @@ watched() { # NAME CUT-HERE CUT-THERE WHO, that of "either", "here", "there" is 
 watched "The workers lose each other, and both reach virtax's control" "$(rule -I "$there_at")" "$(rule -I "$here_at")" either
 watched "The active machine's worker loses everything" "$(rule -I "$there_at"); $(rule -I "$control")" "$(rule -I "$here_at")" there
 watched "The standby's worker loses everything" "$(rule -I "$there_at")" "$(rule -I "$here_at"); $(rule -I "$control")" here
+
+section "A mark that was left behind"
+until_ok 90 is_ready || no "no standby is ready" "$(now)"
+one() { vx machine list --json | jq -c --arg at "$1" '.machines[] | select(any(.shape.devices[]; .address == $at))'; }
+made=$(vx network list --json | jq -r --arg id "$(net a)" '.networks[] | select(.id == $id) | .labels["samewire.standby"]' | cut -d/ -f3)
+labels=(); while IFS= read -r each; do labels+=(--label "$each"); done < <(one "$active" | jq -r '.labels // {} | to_entries[] | .key + "=" + .value')
+vx machine update "$(one "$active" | jq -r .id)" "${labels[@]}" --label "samewire.speaks-$vip=$made" >/dev/null
+sudo systemctl restart samewire; there "sudo systemctl restart samewire"
+left() { ! one "$active" | jq -e --arg name "samewire.speaks-$vip" '.labels | has($name)'; }
+until_ok 20 left && ok "it is taken back when the daemons hear each other" || no "it is still there" "$(one "$active" | jq -c .labels)"
+is_ready && ok "the standby is still there" || no "there is no standby any more" "$(now)"

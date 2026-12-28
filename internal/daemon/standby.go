@@ -57,6 +57,9 @@ type standbyState struct {
 	why     string    // there is none
 	here    bool      // the active machine is, or was when it was last seen
 	asking  string    // why neither side of the two may go on yet
+	marked  uint64    // the pair for which this side's machine is marked, or may be
+	since   time.Time // when it was
+	taking  bool      // it back, and nothing is to be settled meanwhile
 
 	looked time.Time // for connections on which the two differ
 	apart  map[engine.FlowKey]time.Time
@@ -91,6 +94,9 @@ func (d *Daemon) keepPairs(state *virtax.State, now time.Time) error {
 		for _, label := range network.Standbys {
 			key := engine.MovingKey{Network: number, Address: uint32(virtax.AddressOf(label.Address))}
 			is := d.standbyOf(number, label.Address)
+			if !is.label.Address.IsValid() {
+				is.marked = label.Made // the daemon before this one may have
+			}
 			if was := is.label; was.Standby.IsValid() && label.Active == was.Standby && virtax.AddressOf(was.Worker) != here {
 				// The keeper's programs say so there, and here it is the label.
 				d.tell(Happening{Network: network.Name, Address: label.Address.String(), Kind: "took over",
@@ -128,6 +134,7 @@ func (d *Daemon) keepPairs(state *virtax.State, now time.Time) error {
 				case !label.Standby.IsValid() || is.busy || !is.here:
 				case silent < hearsKeeper:
 					is.asking = ""
+					d.unmark(label, is, label.Active, now)
 					if err := d.engine.Say(engine.SaysHere, number, key.Address, label.Made); err != nil {
 						return fmt.Errorf("telling the keeper of a standby that the active machine's worker is there: %w", err)
 					}
@@ -135,7 +142,7 @@ func (d *Daemon) keepPairs(state *virtax.State, now time.Time) error {
 				case pair.Lost != 0:
 					is.busy = true
 					go d.endPair(network, label, is, false)
-				case label.Asks && silent > keeperSilent && now.After(is.next):
+				case label.Asks && silent > keeperSilent && now.After(is.next) && !is.taking:
 					is.busy = true
 					go d.goOn(network, label, is, false)
 				}
@@ -162,7 +169,10 @@ func (d *Daemon) keepPairs(state *virtax.State, now time.Time) error {
 			missing := pair.Mode == engine.PairLive && !is.missing.IsZero() && now.Sub(is.missing) >= standbyGone
 			if !unsure {
 				is.asking = ""
-			} else if pair.Mode == engine.PairLive && !is.busy && now.After(is.next) && standby.Kind == virtax.Here &&
+				if pair.Mode == engine.PairLive && !is.busy {
+					d.unmark(label, is, label.Standby, now)
+				}
+			} else if pair.Mode == engine.PairLive && !is.busy && !is.taking && now.After(is.next) && standby.Kind == virtax.Here &&
 				(pair.Wants != 0 || (missing && active.Kind == 0)) {
 				is.busy = true
 				go d.goOn(network, label, is, true)
@@ -858,7 +868,7 @@ func (d *Daemon) standbyEvent(e event) {
 	happening := Happening{Network: d.name(e.network), Address: e.address.String(), Machine: e.machine.String()}
 	switch e.kind {
 	case engine.Asks:
-		if is == nil || is.busy || is.label.Made == 0 {
+		if is == nil || is.busy || is.taking || is.label.Made == 0 {
 			return
 		}
 		if network, known := d.policies[e.network]; known {

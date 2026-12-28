@@ -28,8 +28,13 @@ import (
 // machine first and looks for the other's mark after that: whichever comes
 // second sees the first one's. When both are there, the standby's side goes
 // on, and the active one's takes its mark back.
+//
+// The active one's side speaks only once the label names it alone. When its
+// mark is there and the label does not change for longer than that can take, it
+// has failed in between: whatever it tries after the standby's mark, it loses.
 const (
-	refereeWait  = 3 * time.Second // for one answer
+	refereeLasts = 25 * time.Second // more than the label's change may take
+	refereeWait  = 3 * time.Second  // for one answer
 	refereeAgain = 500 * time.Millisecond
 	hearsKeeper  = 600 * time.Millisecond // only so long does the active machine's worker say that it is there
 	otherSilent  = 250 * time.Millisecond // as in the programs
@@ -100,23 +105,9 @@ func hostOf(text string) string {
 
 // settle has virtax's control settle that `mine` goes on with the address, and
 // not `other`. That has happened when it returns nothing.
-func (d *Daemon) settle(ctx context.Context, network policy.Policy, label policy.Standby, mine, other netip.Addr) error {
+func (d *Daemon) settle(ctx context.Context, network policy.Policy, label policy.Standby, is *standbyState, mine, other netip.Addr) error {
 	name, mark := policy.Speaks(label.Address), policy.Mark(label.Made)
-	marked := func(own netip.Addr) (is virtax.Machine, found bool, err error) {
-		machines, err := d.settings.API.Machines(ctx)
-		if err != nil {
-			return is, false, err
-		}
-		for _, is := range machines {
-			for _, device := range is.Shape.Devices {
-				if device.Address == own.String() {
-					return is, true, nil
-				}
-			}
-		}
-		return is, false, nil
-	}
-	own, found, err := marked(mine)
+	own, found, err := d.machineWith(ctx, mine)
 	if err != nil {
 		return err
 	}
@@ -124,24 +115,33 @@ func (d *Daemon) settle(ctx context.Context, network policy.Policy, label policy
 		return fmt.Errorf("virtax knows no machine %s", mine)
 	}
 	if own.Labels[name] != mark {
+		d.mutex.Lock()
+		is.marked, is.since = label.Made, time.Time{}
+		d.mutex.Unlock()
 		if err := d.settings.API.LabelMachine(ctx, own, name, mark); err != nil {
 			return err
 		}
 	}
-	they, found, err := marked(other)
+	d.mutex.Lock()
+	if is.since.IsZero() {
+		is.since = time.Now()
+	}
+	since := is.since
+	d.mutex.Unlock()
+	they, found, err := d.machineWith(ctx, other)
 	if err != nil {
 		return err
 	}
 	if found && they.Labels[name] == mark {
 		if mine == label.Active {
-			if own, found, err = marked(mine); err == nil && found {
-				err = d.settings.API.LabelMachine(ctx, own, name, "")
-			}
-			if err != nil {
+			if err := d.takeBack(ctx, label, is, mine); err != nil {
 				return err
 			}
+			return errOther
 		}
-		return errOther
+		if time.Since(since) < refereeLasts {
+			return errOther
+		}
 	}
 	// It may have been settled, and have ended, before this one asked.
 	now, err := d.settings.API.Network(ctx, network.ID)
@@ -156,6 +156,59 @@ func (d *Daemon) settle(ctx context.Context, network policy.Policy, label policy
 	return nil
 }
 
+// machineWith is the machine that has an address of its own, when there is one.
+func (d *Daemon) machineWith(ctx context.Context, own netip.Addr) (is virtax.Machine, found bool, err error) {
+	machines, err := d.settings.API.Machines(ctx)
+	if err != nil {
+		return is, false, err
+	}
+	for _, is := range machines {
+		for _, device := range is.Shape.Devices {
+			if device.Address == own.String() {
+				return is, true, nil
+			}
+		}
+	}
+	return is, false, nil
+}
+
+func (d *Daemon) takeBack(ctx context.Context, label policy.Standby, is *standbyState, mine netip.Addr) error {
+	own, found, err := d.machineWith(ctx, mine)
+	if err != nil {
+		return err
+	}
+	if name := policy.Speaks(label.Address); found && own.Labels[name] != "" {
+		if err := d.settings.API.LabelMachine(ctx, own, name, ""); err != nil {
+			return err
+		}
+	}
+	d.mutex.Lock()
+	defer d.mutex.Unlock()
+	if is.marked == label.Made {
+		is.marked, is.since = 0, time.Time{}
+	}
+	return nil
+}
+
+// unmark takes this side's mark back when the workers hear each other again
+// and nothing was settled. Left there, it would stand in the other's way later.
+func (d *Daemon) unmark(label policy.Standby, is *standbyState, mine netip.Addr, now time.Time) {
+	if !label.Asks || is.marked != label.Made || is.taking || now.Before(is.next) {
+		return
+	}
+	is.taking = true
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), refereeWait)
+		defer cancel()
+		err := d.takeBack(ctx, label, is, mine)
+		d.mutex.Lock()
+		defer d.mutex.Unlock()
+		if is.taking = false; err != nil {
+			is.next = time.Now().Add(refereeAgain)
+		}
+	}()
+}
+
 // goOn has one side of a pair go on alone, if it may: the standby's, which
 // takes over, or the active machine's.
 func (d *Daemon) goOn(network policy.Policy, label policy.Standby, is *standbyState, takesOver bool) {
@@ -166,7 +219,7 @@ func (d *Daemon) goOn(network policy.Policy, label policy.Standby, is *standbySt
 		mine, other = other, mine
 	}
 	began := time.Now()
-	err := d.settle(ctx, network, label, mine, other)
+	err := d.settle(ctx, network, label, is, mine, other)
 	if err == nil {
 		d.log.Info("the two workers do not hear each other, and this side goes on", "address", label.Address, "machine", mine, "settledIn", time.Since(began).Round(time.Millisecond))
 	}
