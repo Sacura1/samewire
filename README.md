@@ -33,11 +33,12 @@ What the tests do to it, on real virtax, while clients check every byte they get
 | Its successor is killed too, some 20 seconds later | none broken, longest wait 3.2 s |
 | Whichever machine has the address is killed 50 times in a row, with the same 11 connections at work all along | none broken; median wait 0.9 s on one server and 1.5 s on two, longest 2.9 s |
 | It is killed in the middle of a PostgreSQL session with a temporary table, 300 Redis `INCR`s and a 48 MB download over TLS | the same session goes on, every `INCR` counted once, the file is intact |
+| A new TLS connection is opened and the machine killed, 8 times, while all those before stay open | none broken; a new one is covered at once, or after some 7 s if the service gives each copy other keys |
 | The server it runs on freezes, and comes back 28 seconds later | 350,485 answers, none broken, longest wait 3.2 s |
 | It is moved live to another server and back, and Samewire is killed on both | none broken |
 | The two servers are cut off from each other, and both live, with virtax's control on a third | one of the two machines goes on after 0.9 to 1.7 s, and never both |
 
-These are [test/standby.sh](test/standby.sh), [test/kills.sh](test/kills.sh), [test/databases.sh](test/databases.sh), [test/upkeep.sh](test/upkeep.sh) and [test/split.sh](test/split.sh), and [results](results) has what they said. The frozen server was done by hand, as it takes a server to freeze.
+These are [test/standby.sh](test/standby.sh), [test/kills.sh](test/kills.sh), [test/databases.sh](test/databases.sh), [test/tls.sh](test/tls.sh), [test/upkeep.sh](test/upkeep.sh) and [test/split.sh](test/split.sh), and [results](results) has what they said. The frozen server was done by hand, as it takes a server to freeze.
 
 A standby is a second machine that runs everything the first one runs, so read [what it is not for](docs/how-it-works.md#what-a-standby-is-not-for) before you give one to a service that itself calls out to others.
 
@@ -136,6 +137,8 @@ export VIRTAX_API=... VIRTAX_API_KEY=...
 ./test/standby.sh              # a machine dies with its connections open, and then its successor
 ./test/kills.sh                # KILLS deaths in a row under the same open connections
 ./test/databases.sh            # the same under PostgreSQL, Redis and nginx with TLS
+./test/tls.sh                  # new TLS connections, each followed by a death
+./test/speed.sh                # how fast a service is with a standby and without
 ./test/workers.sh              # broadcast, addresses and forks between two workers, and a live move
 ./test/upkeep.sh               # standbys between two workers: daemons killed, machines moved
 ./test/split.sh                # two workers cut off from each other

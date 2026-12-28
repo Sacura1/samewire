@@ -58,14 +58,14 @@ is "PostgreSQL has each row once" "$(in_machine user psql -qAt -h $vip -U postgr
 
 section "Connections on which the two differ, as they are told the time"
 until_ok 30 sh -c "[ \"\$($S standby list $(net a) --json | jq -r '.[0].state')\" = ready ]" || no "no second standby"
-rows 1001 1800 "select clock_timestamp() \\g /dev/null" & counts after 1800 time & sleep 5
 made() { local at; at=$($S standby list "$(net a)" --json | jq -r '.[0] | select(.state == "ready").standby // empty') # the same address may be given again
   [ -n "$at" ] && vx machine list --json | jq -r --arg at "$at" '.machines[] | select(any(.shape.devices[]; .address == $at)) | .name + " " + .id'; }
 differing() { # the standby's worker counts them, and this may be another
   local n; n=$($S standby list "$(net a)" --json | jq -r '.[0].differing')
   [ "$n" = null ] && n=$(ssh -n "$THERE_SSH" "sudo samewire standby list $(net a) --json" | jq -r '.[0].differing'); echo "$n"; }
-until_ok 10 eval '[ "$(differing)" = 2 ]' && ok "both differ" || no "both differ" "$(differing)"
 first=$(made); active=$($S standby list "$(net a)" --json | jq -r '.[0].active')
+rows 1001 1800 "select clock_timestamp() \\g /dev/null" & counts after 1800 time &
+until_ok 10 eval '[ "$(differing)" = 2 ]' && ok "both differ" || no "both differ" "$(differing)"
 other() { now=$(made); [ -n "$now" ] && [ "$now" != "$first" ]; }
 until_ok 80 other && ok "the standby is made anew by itself, as ${now% *}" || no "it is not made anew" "$($S standby list "$(net a)")"
 sleep 3; vx machine stop "$(vx machine list --json | jq -r --arg at "$active" '.machines[] | select(any(.shape.devices[]; .address == $at)) | .id')" --force >/dev/null 2>&1; wait

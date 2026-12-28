@@ -37,11 +37,13 @@ const (
 	keeperLooks   = 5 * time.Second         // it has seen by then that the label has changed
 	dismissing    = 20 * time.Second        // for as long, and as often, one is tried to be removed
 
-	movedFor    = 3 * time.Second // the numbers of a moved machine are said again and again
-	flowsEvery  = 20 * time.Second
-	apartEvery  = 5 * time.Second
-	flowsOver   = 2 * time.Minute // what has ended is kept this long
-	flowsSilent = 24 * time.Hour
+	movedFor     = 3 * time.Second // the numbers of a moved machine are said again and again
+	flowsEvery   = 20 * time.Second
+	apartEvery   = time.Second
+	apartLasts   = 3 * time.Second // one that ends before is not worth a new standby
+	renewSoonest = 5 * time.Second
+	flowsOver    = 2 * time.Minute // what has ended is kept this long
+	flowsSilent  = 24 * time.Hour
 )
 
 type standbyState struct {
@@ -62,8 +64,9 @@ type standbyState struct {
 	since   time.Time // when it was
 	taking  bool      // it back, and nothing is to be settled meanwhile
 
-	looked time.Time // for connections on which the two differ
-	apart  map[engine.FlowKey]time.Time
+	look  time.Time // for connections on which the two differ, not before this
+	pace  pace
+	apart map[engine.FlowKey]time.Time
 }
 
 func (d *Daemon) standbyOf(network uint64, address netip.Addr) *standbyState {
@@ -385,14 +388,15 @@ func (d *Daemon) meet(state *virtax.State, key engine.MovingKey, pair engine.Pai
 }
 
 // isToRenew reports whether a pair has connections that last and on which its
-// two machines differ, as when a service gives each a random number. Those have
-// no standby, but a new copy of the active machine has them all.
+// two machines differ, as each new one over TLS, for which a machine picks its
+// own random keys. Those have no standby, but a new copy of the active machine
+// has them all.
 func (d *Daemon) isToRenew(is *standbyState, pair engine.Pair, now time.Time) bool {
-	if d.settings.Renew <= 0 || now.Sub(is.looked) < apartEvery {
+	if d.settings.Renew <= 0 || now.Before(is.look) {
 		return false
 	}
-	is.looked = now
-	apart, renew := map[engine.FlowKey]time.Time{}, false
+	began := time.Now()
+	apart, first := map[engine.FlowKey]time.Time{}, now
 	var of engine.FlowKey
 	var flow engine.Flow
 	for entries := d.engine.Flows.Iterate(); entries.Next(&of, &flow); {
@@ -404,10 +408,34 @@ func (d *Daemon) isToRenew(is *standbyState, pair engine.Pair, now time.Time) bo
 			since = now
 		}
 		apart[of] = since
-		renew = renew || now.Sub(since) >= d.settings.Renew/2
+		if since.Before(first) {
+			first = since
+		}
 	}
 	is.apart = apart
-	return renew && now.Sub(is.live) >= d.settings.Renew
+	// With very many connections this takes a while, and is done less often.
+	is.look = now.Add(max(apartEvery, 20*time.Since(began)))
+	return now.Sub(first) >= apartLasts && is.pace.isTime(is.live, first, now, d.settings.Renew)
+}
+
+// pace is how long a standby is kept at the least before it is made anew. While
+// it is, there is none for some two seconds, for no connection. So the first
+// time is soon, and as long as the need goes on each time is twice as long after
+// the one before, up to `most`.
+type pace time.Duration
+
+// isTime reports whether a standby that is there since `live` may be made anew
+// for a connection that differs since `first`, and if so counts that.
+func (p *pace) isTime(live, first, now time.Time, most time.Duration) bool {
+	kept := min(max(time.Duration(*p), renewSoonest), most)
+	if first.Sub(live) >= most {
+		kept = renewSoonest // there was no need for long
+	}
+	if now.Sub(live) < kept {
+		return false
+	}
+	*p = pace(min(2*kept, most))
+	return true
 }
 
 func hasEnded(flow engine.Flow) bool {

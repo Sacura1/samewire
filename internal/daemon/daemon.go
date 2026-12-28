@@ -58,7 +58,7 @@ type Settings struct {
 	Metrics   string // address to serve metrics at, or nothing
 	Version   string
 	Records   string        // of forks in the making
-	Renew     time.Duration // how often at the most a standby is made anew for connections that differ, or 0
+	Renew     time.Duration // how often at the most a standby is made anew while connections go on to differ, or 0
 }
 
 type tapState struct {
