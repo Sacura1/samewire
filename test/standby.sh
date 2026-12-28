@@ -1,0 +1,59 @@
+#!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+# A standby takes an address over from a machine that dies, with the
+# connections that are open: those from before it was made too. With THERE,
+# the name of another worker, the client runs on that; THERE_SSH is how to reach it.
+. "$(dirname "$0")/lib.sh"
+trap finish EXIT
+S="sudo samewire"
+vip=192.168.90.10
+image; network a
+machine srv a & machine c1 a ${THERE:+--on "$THERE"} & wait
+serve() { in_machine "$1" sh -c "nohup python3 -c '$(cat "$here/bulk.py")' serve >/dev/null 2>&1 &"; }
+ask() { local name=$1 out=$2; shift 2; in_machine "$name" python3 -c "$(cat "$here/bulk.py")" ask $vip "$@" | tr -d '\r' > "$state/$out"; }
+unbroken() { grep -q "^[1-9][0-9]* answers, 0 broken" "$state/$2" && ok "$1: $(head -n 1 "$state/$2")" || no "$1" "$(cat "$state/$2")"; }
+standby() { $S standby list "$(net a)" --json | jq -r ".[0].$1"; }
+kill_machine() { # its monitor, as when a host or a machine fails and nobody is told
+  vx machine stop "$1" --force >/dev/null 2>&1; }
+# Whatever machine has the address now, by its id.
+holder_id() { vx machine list --json | jq -r --arg at "$1" '.machines[] | select(any(.shape.devices[]; .address == $at)) | .id'; }
+serve srv
+$S vip add "$(net a)" $vip
+in_machine srv ip address add $vip/32 dev eth0; in_machine srv arping -q -U -c 1 -I eth0 $vip
+until_ok 8 in_machine c1 ping -c 1 -W 1 $vip
+
+section "A standby is made while the machine works"
+ask c1 idle 3 75 100 100 & ask c1 upload 2 75 200000 100 & ask c1 download 2 75 100 200000 & sleep 2
+in_machine c1 sh -c "nohup python3 -c '$(cat "$here/client.py")' $vip >/dev/null 2>&1 &"
+$S standby "$(net a)" $vip > "$state/made" 2>&1 && ok "$(tail -n 1 "$state/made")" || no "no standby" "$(cat "$state/made")"
+is "it is told as ready" "$(standby state)" ready
+sleep 4; $S status "$(net a)" | grep -i standby | sed 's/^/        /'
+differing=$(standby differing) # the standby's worker counts them, and this may be another
+[ "$differing" = null ] && differing=$(ssh -n "$THERE_SSH" "sudo samewire standby list $(net a) --json" | jq -r '.[0].differing')
+is "no connection differs" "$differing" 0
+
+section "Its machine dies in the middle of it"
+ask c1 fresh 20 20 1000 5000 & fresh=$!; sleep 3
+first=$(address srv); second=$(standby standby)
+kill_machine "$(id srv)"
+until_ok 10 sh -c "$S watch --once | grep -q '$run-a: $second took $vip over from $first'" && ok "the standby took over" || no "the standby did not take over" "$($S status "$(net a)")"
+until_ok 60 sh -c "[ \"\$($S standby list $(net a) --json | jq -r '.[0].state + .[0].active')\" = ready$second ]" && ok "and has a standby itself" || no "it has no standby itself" "$($S status "$(net a)"; sudo journalctl -u samewire --since -2min | tail -n 20)"
+third=$(standby standby)
+wait $fresh
+unbroken "20 connections made after the standby" fresh
+
+section "And that one dies too"
+[ "$(jobs -rp | wc -l)" = 3 ] && ok "while the first connections are at work" || no "the first connections are not at work" "$(jobs)"
+kill_machine "$(holder_id "$second")"
+until_ok 10 sh -c "$S watch --once | grep -q '$run-a: $third took $vip over from $second'" && ok "the second standby took over" || no "it did not take over" "$($S status "$(net a)")"
+wait
+unbroken "3 connections from before the first standby" idle
+unbroken "2 that send without end" upload
+unbroken "2 that are sent to without end" download
+in_machine c1 grep -q ENDED /talk && no "the talk ended" "$(in_machine c1 tail -n 2 /talk)" || ok "one that was never opened again: $(in_machine c1 tail -n 1 /talk | tr -d '\r')"
+
+section "It is removed"
+until_ok 60 sh -c "[ \"\$($S standby list $(net a) --json | jq -r '.[0].state')\" = ready ]"; fourth=$(standby standby)
+$S standby remove "$(net a)" $vip && ok "removed" || no "it was not removed"
+is "with its machine" "$(holder_id "$fourth")" ""
+ask c1 after 3 2 100 5000; unbroken "the address answers" after

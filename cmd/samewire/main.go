@@ -15,6 +15,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"net/netip"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -50,6 +51,11 @@ Change a network (by name or id; every worker follows):
   samewire vip add NETWORK ADDRESS...  let addresses or blocks move between its machines
   samewire vip remove NETWORK ADDRESS...
 
+Keep an address answering when its machine dies, with its connections open:
+  samewire standby NETWORK ADDRESS     keep a running copy of the machine that holds it ready
+  samewire standby list [NETWORK]
+  samewire standby remove NETWORK ADDRESS
+
 Copy a whole running network:
   samewire fork NETWORK [--name NAME] [--sealed]
   samewire fork list
@@ -60,7 +66,7 @@ Run it on each worker:
   samewire uninstall
   samewire daemon                      what the installed service runs
 
-status, watch, fork and fork list take --json.
+status, watch, standby list, fork and fork list take --json.
 `
 
 type config struct {
@@ -69,6 +75,7 @@ type config struct {
 	defaultOn bool
 	metrics   string
 	pins      string
+	renew     time.Duration
 }
 
 const (
@@ -121,7 +128,7 @@ func run(ctx context.Context, args []string) error {
 	case "daemon":
 		return daemon.Run(ctx, daemon.Settings{
 			Pins: is.pins, OwnPins: engine.Pins, API: is.api, DefaultOn: is.defaultOn,
-			Socket: is.socket, Metrics: is.metrics, Version: version, Records: fork.Records,
+			Socket: is.socket, Metrics: is.metrics, Version: version, Records: fork.Records, Renew: is.renew,
 		}, slog.New(slog.NewTextHandler(os.Stderr, nil)))
 	case "status":
 		return status(ctx, is, rest)
@@ -133,7 +140,7 @@ func run(ctx context.Context, args []string) error {
 		if len(rest) != 1 {
 			return usageError("give one network")
 		}
-		return label(ctx, is, rest[0], func(virtax.Network) (string, string, error) { return policy.Switch, command, nil })
+		return label(ctx, is, rest[0], one(policy.Switch, command))
 	case "limit":
 		if len(rest) != 2 {
 			return usageError("give a network and a number of packets a second")
@@ -141,9 +148,11 @@ func run(ctx context.Context, args []string) error {
 		if _, err := policy.ParseRate(rest[1]); err != nil {
 			return err
 		}
-		return label(ctx, is, rest[0], func(virtax.Network) (string, string, error) { return policy.Limit, rest[1], nil })
+		return label(ctx, is, rest[0], one(policy.Limit, rest[1]))
 	case "vip":
 		return vip(ctx, is, rest)
+	case "standby":
+		return standby(ctx, is, rest)
 	case "fork":
 		return forks(ctx, is, rest)
 	}
@@ -177,6 +186,12 @@ func readConfig() (config, error) {
 	is := config{
 		socket: get("SAMEWIRE_SOCKET", defaultSocket), defaultOn: get("SAMEWIRE_DEFAULT", "on") != "off",
 		metrics: get("SAMEWIRE_METRICS", defaultMetrics), pins: get("SAMEWIRE_VIRTAX_PINS", virtax.Pins),
+	}
+	if every := get("SAMEWIRE_RENEW", "1m"); every != "off" {
+		var err error
+		if is.renew, err = time.ParseDuration(every); err != nil || is.renew < 10*time.Second {
+			return is, fmt.Errorf("SAMEWIRE_RENEW is %q: it is off, or a time of 10s or more, such as 5m", every)
+		}
 	}
 	if is.metrics == "off" {
 		is.metrics = ""
@@ -288,6 +303,9 @@ func printNetwork(network daemon.NetworkStatus) {
 		fmt.Fprintf(out, "  %s\t%s %s on %s, for %s\n", holder.Address, what, holder.Machine, holder.Worker,
 			(time.Duration(holder.Seconds) * time.Second).String())
 	}
+	for _, each := range network.Standbys {
+		fmt.Fprintf(out, "  standby for %s\t%s\n", each.Address, sayStandby(each))
+	}
 	for _, group := range network.Groups {
 		fmt.Fprintf(out, "  group %s\t%s\n", group.Group, strings.Join(group.Machines, ", "))
 	}
@@ -323,50 +341,37 @@ func watch(ctx context.Context, is config, args []string) error {
 			fmt.Printf("%s  %s: %s is nowhere now (%s had it)\n", at, each.Network, each.Address, each.Machine)
 		case "restored":
 			fmt.Printf("%s  %s: gave %s its address %s back\n", at, each.Network, each.Machine, each.Address)
+		case "ready":
+			fmt.Printf("%s  %s: %s is ready to take %s over from %s\n", at, each.Network, each.Machine, each.Address, each.Before)
+		case "took over":
+			fmt.Printf("%s  %s: %s took %s over from %s, connections and all\n", at, each.Network, each.Machine, each.Address, each.Before)
+		case "standby lost":
+			fmt.Printf("%s  %s: the standby %s for %s is gone\n", at, each.Network, each.Machine, each.Address)
+		case "standby renewed":
+			fmt.Printf("%s  %s: a new standby is made for %s, with the connections that %s does not have\n", at, each.Network, each.Address, each.Machine)
+		case "differs":
+			fmt.Printf("%s  %s: the two machines of %s answer %s differently: that connection has no standby\n", at, each.Network, each.Address, each.Machine)
 		case "refused":
 			fmt.Printf("%s  %s: %s wanted %s, which may not move there\n", at, each.Network, each.Machine, each.Address)
 		}
 	})
 }
 
-// label changes one of Samewire's labels of a network and leaves the others.
-func label(ctx context.Context, is config, named string, change func(virtax.Network) (string, string, error)) error {
+// label changes Samewire's labels of a network and leaves the others.
+func label(ctx context.Context, is config, named string, change func(virtax.Network) (map[string]string, error)) error {
 	network, err := is.api.Network(ctx, named)
 	if err != nil {
 		return err
 	}
-	name, value, err := change(network)
-	if err != nil {
+	if err := is.api.Label(ctx, network.ID, change); err != nil {
 		return err
-	}
-	labels := maps.Clone(network.Labels)
-	if labels == nil {
-		labels = map[string]string{}
-	}
-	if value == "" {
-		delete(labels, name)
-	} else {
-		labels[name] = value
-	}
-	args := []string{"network", "update", network.ID}
-	if len(labels) == 0 {
-		args = append(args, "--no-labels")
-	}
-	for _, each := range slices.Sorted(maps.Keys(labels)) {
-		args = append(args, "--label", each+"="+labels[each])
-	}
-	var after virtax.Network
-	if err := is.api.Ask(ctx, &after, args...); err != nil {
-		if strings.Contains(err.Error(), "longer than it may be") {
-			return fmt.Errorf("virtax keeps no more than this in one label: use blocks, such as 192.168.50.0/28, in place of single addresses")
-		}
-		return err
-	}
-	if !maps.Equal(after.Labels, labels) {
-		return fmt.Errorf("the network's labels are %v and not %v: something else changed them at the same time", after.Labels, labels)
 	}
 	refresh(ctx, is)
 	return nil
+}
+
+func one(name, value string) func(virtax.Network) (map[string]string, error) {
+	return func(virtax.Network) (map[string]string, error) { return map[string]string{name: value}, nil }
 }
 
 // refresh has this worker follow at once. The others, and this one when no daemon answers, follow within seconds.
@@ -382,23 +387,29 @@ func vip(ctx context.Context, is config, args []string) error {
 	if err != nil {
 		return err
 	}
-	return label(ctx, is, args[1], func(network virtax.Network) (string, string, error) {
+	return label(ctx, is, args[1], func(network virtax.Network) (map[string]string, error) {
 		now, err := policy.ParseMoving(network.Labels[policy.Moving])
 		if err != nil {
-			return "", "", fmt.Errorf("label %s of the network: %w", policy.Moving, err)
+			return nil, fmt.Errorf("label %s of the network: %w", policy.Moving, err)
 		}
 		if args[0] == "add" {
 			now, err = policy.ParseMoving(policy.Text(append(now, blocks...)))
-			return policy.Moving, policy.Text(now), err
+			return map[string]string{policy.Moving: policy.Text(now)}, err
 		}
 		for _, block := range blocks {
 			at := slices.Index(now, block)
 			if at < 0 {
-				return "", "", fmt.Errorf("%s is not one of the network's: it has %s", policy.Short(block), policy.Text(now))
+				return nil, fmt.Errorf("%s is not one of the network's: it has %s", policy.Short(block), policy.Text(now))
 			}
 			now = slices.Delete(now, at, at+1)
 		}
-		return policy.Moving, policy.Text(now), nil
+		left, _ := policy.ParseStandbys(network.Labels[policy.Standbys])
+		for _, is := range left {
+			if !slices.ContainsFunc(now, func(block netip.Prefix) bool { return block.Contains(is.Address) }) {
+				return nil, fmt.Errorf("%s has a standby: remove that first, with samewire standby remove", is.Address)
+			}
+		}
+		return map[string]string{policy.Moving: policy.Text(now)}, nil
 	})
 }
 

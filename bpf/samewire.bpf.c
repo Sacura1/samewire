@@ -212,6 +212,10 @@ enum event_kind {
     EVENT_CLAIMED = 1,
     EVENT_REFUSED = 2,
     EVENT_IGMP = 3,
+    EVENT_TOOK_OVER = 4,    /* the standby speaks now */
+    EVENT_STANDBY_LOST = 5, /* the standby is not waited for any more */
+    EVENT_APART = 6,        /* the two differ on a connection */
+    EVENT_LOOK = 7,         /* another worker has changed the labels */
 };
 
 #define IGMP_ROOM 512
@@ -313,36 +317,6 @@ static __always_inline void tell(__u32 kind, __u64 network, __u32 tap, __u32 mac
     event->before = before;
     event->length = 0;
     bpf_ringbuf_submit(event, 0);
-}
-
-/* `machine` says it has `address`. An announcement takes the address over;
- * anything else only keeps it, or takes it when nobody has it. */
-static __noinline int claim(__u64 network, __u32 machine, __u32 address, __u32 tap,
-                            __u32 announced) {
-    struct allowed *rule = rule_for(network, address);
-    struct virtax_net *assigned = bpf_map_lookup_elem(&virtax_nets, &address);
-    if (!rule || (rule->only && rule->only != machine) ||
-        (assigned && assigned->network == network)) {
-        count(network, COUNT_REFUSED, 1);
-        tell(EVENT_REFUSED, network, tap, machine, address, 0);
-        return 0;
-    }
-    struct moving_key key = {.network = network, .address = address};
-    struct holder *now = bpf_map_lookup_elem(&holders, &key);
-    __u64 clock = bpf_ktime_get_ns();
-    __u32 before = now ? now->machine : 0;
-    if (now && now->machine == machine) {
-        now->seen = clock;
-        return 1;
-    }
-    if (before && !announced)
-        return 0;
-    struct holder next = {.machine = machine, .since = clock, .seen = clock};
-    if (bpf_map_update_elem(&holders, &key, &next, BPF_ANY))
-        return 0;
-    count(network, COUNT_CLAIMS, 1);
-    tell(EVENT_CLAIMED, network, tap, machine, address, before);
-    return 1;
 }
 
 /* ---- sending ---- */
@@ -531,6 +505,45 @@ static __noinline int tell_igmp(struct __sk_buff *skb, __u64 network, __u32 mach
     return 0;
 }
 
+#include "standby.h"
+
+/* `machine` says it has `address`. An announcement takes the address over;
+ * anything else only keeps it, or takes it when nobody has it. */
+static __noinline int claim(__u64 network, __u32 machine, __u32 address, __u32 tap,
+                            __u32 announced) {
+    struct allowed *rule = rule_for(network, address);
+    struct virtax_net *assigned = bpf_map_lookup_elem(&virtax_nets, &address);
+    if (!rule || (rule->only && rule->only != machine) ||
+        (assigned && assigned->network == network)) {
+        count(network, COUNT_REFUSED, 1);
+        tell(EVENT_REFUSED, network, tap, machine, address, 0);
+        return 0;
+    }
+    struct moving_key key = {.network = network, .address = address};
+    /* Of two that both have it, only the active one is heard. What another
+     * worker passes on it has looked at itself. */
+    struct pair *pair = bpf_map_lookup_elem(&pairs, &key);
+    __u64 clock = bpf_ktime_get_ns();
+    if (pair && machine == pair->machine[pair->active & 1])
+        pair->spoke[pair->active & 1] = clock;
+    else if (pair && tap)
+        return 0;
+    struct holder *now = bpf_map_lookup_elem(&holders, &key);
+    __u32 before = now ? now->machine : 0;
+    if (now && now->machine == machine) {
+        now->seen = clock;
+        return 1;
+    }
+    if (before && !announced)
+        return 0;
+    struct holder next = {.machine = machine, .since = clock, .seen = clock};
+    if (bpf_map_update_elem(&holders, &key, &next, BPF_ANY))
+        return 0;
+    count(network, COUNT_CLAIMS, 1);
+    tell(EVENT_CLAIMED, network, tap, machine, address, before);
+    return 1;
+}
+
 /* ---- at a machine's tap ---- */
 
 static __always_inline int arp_at_tap(struct __sk_buff *skb, __u64 network, struct lan *lan,
@@ -562,8 +575,14 @@ static __always_inline int arp_at_tap(struct __sk_buff *skb, __u64 network, stru
     }
     /* An answer to the gateway is one to Samewire's own question. */
     int announced = sender == target || (!request && target != gateway);
-    int holds = claim(network, own, sender, skb->ifindex, announced);
-    if (!holds)
+    /* A standby claims nothing, but speaks, and has to find the gateway. */
+    struct pair *pair = pair_of(network, sender);
+    int stands_by = pair && own == pair->machine[!(pair->active & 1)];
+    if (stands_by)
+        pair->spoke[!(pair->active & 1)] = bpf_ktime_get_ns();
+    if (stands_by && (!request || sender == target))
+        return TC_ACT_SHOT;
+    if (!stands_by && !claim(network, own, sender, skb->ifindex, announced))
         return TC_ACT_SHOT;
     if (!request || sender == target) {
         /* Every worker hears who holds it, also one the network reaches later. */
@@ -631,11 +650,14 @@ int at_tap(struct __sk_buff *skb) {
     __u32 from = ip->saddr, to = ip->daddr;
     /* A sender with neither its own address nor one it holds is virtax's to
      * refuse, and one with no address yet is virtax's to answer. */
-    if (from != own && holder_of(network, from) != own)
-        return TCX_NEXT;
-
     struct virtax_config *is = config();
     if (!is)
+        return TCX_NEXT;
+    struct pair *pair = from != own ? pair_of(network, from) : 0;
+    if (pair && !(pair_stands(pair, is->underlay) &&
+                  (own == pair->machine[0] || own == pair->machine[1])))
+        pair = 0;
+    if (from != own && !pair && holder_of(network, from) != own)
         return TCX_NEXT;
     int many = is_multicast(to);
     int own_broadcast = to == (is->gateway | ~is->mask) || (lan->broadcast && to == lan->broadcast);
@@ -656,9 +678,26 @@ int at_tap(struct __sk_buff *skb) {
         return TC_ACT_SHOT;
     }
 
+    if (pair) {
+        /* One of two that hold an address speaks from it. */
+        count(network, COUNT_MOVING, 1);
+        if (pair->keeper == is->underlay)
+            return by_pair(skb, network, from, own, 0);
+        return to_keeper(skb, pair, is->underlay, MARK_ACTIVE, for_the_client(skb, network, own));
+    }
+    if (from != own)
+        for_the_client(skb, network, own);
+    pair = pair_of(network, to);
+    if (pair && pair_stands(pair, is->underlay)) {
+        count(network, COUNT_MOVING, 1);
+        if (pair->keeper == is->underlay)
+            return to_pair(skb, network, to, own);
+        return to_keeper(skb, pair, is->underlay, MARK_KEEPER, 0);
+    }
     __u32 holder = holder_of(network, to);
     if (holder) {
         count(network, COUNT_MOVING, 1);
+        for_the_holder(skb, network, holder);
         return deliver(skb, network, holder, 0);
     }
     if (from != own) {
@@ -700,6 +739,12 @@ int at_tunnel(struct __sk_buff *skb) {
     struct iphdr *ip = (void *)(eth + 1);
     if ((void *)(ip + 1) > end)
         return TC_ACT_SHOT;
+    if (eth->h_proto == bpf_htons(ETH_P_SAMEWIRE)) {
+        from_daemon(skb, remote);
+        return TC_ACT_SHOT;
+    }
+    __u8 marked = eth->h_dest[0] == 2 ? eth->h_dest[1] : 0;
+    __u32 given = word(eth->h_dest + 2);
     __u32 sender = word(eth->h_source + 2);
     if (!is_hardware_of(eth->h_source, sender))
         return TC_ACT_SHOT;
@@ -734,7 +779,24 @@ int at_tunnel(struct __sk_buff *skb) {
         to_taps(skb, network, lan, group_of(to), 0);
         return TC_ACT_SHOT;
     }
+    struct virtax_config *is = config();
+    if (!is)
+        return TC_ACT_SHOT;
+    if (marked == MARK_ACTIVE) {
+        __u32 address = ip->saddr;
+        return by_pair(skb, network, address, sender, given);
+    }
+    struct pair *pair = marked == MARK_GIVEN ? 0 : pair_of(network, to);
+    if (pair && pair->keeper == is->underlay)
+        return to_pair(skb, network, to, sender);
+    /* Sent here by a worker that does not know of the pair yet. */
+    if (pair && marked != MARK_KEEPER && pair_stands(pair, is->underlay))
+        return to_keeper(skb, pair, is->underlay, MARK_KEEPER, 0);
     __u32 holder = holder_of(network, to);
+    if (pair && !holder)
+        holder = pair->machine[0];
+    if (holder)
+        for_the_holder(skb, network, holder);
     return deliver(skb, network, holder ? holder : to, 1);
 }
 

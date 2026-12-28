@@ -8,6 +8,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/Sacura1/samewire/internal/engine"
 	"github.com/Sacura1/samewire/internal/virtax"
 )
 
@@ -46,6 +47,30 @@ func whichGroups(gateway virtax.Address) []byte {
 	igmp[0], igmp[1] = 0x11, 10
 	igmp[8], igmp[9] = 2, 60
 	binary.BigEndian.PutUint16(igmp[2:], sum(igmp))
+	return frame
+}
+
+// whereAreYou has a machine say how far it is in a TCP connection: it is sent
+// a byte's place that it has long passed, to which every TCP answers.
+func whereAreYou(gateway, machine virtax.Address, of engine.FlowKey, passed uint32) []byte {
+	to, from := machine.Hardware(), gateway.Hardware()
+	frame := make([]byte, 14+20+20)
+	copy(frame, to[:])
+	copy(frame[6:], from[:])
+	copy(frame[12:], []byte{0x08, 0x00})
+	ip, tcp := frame[14:34], frame[34:]
+	ip[0], ip[6], ip[8], ip[9] = 0x45, 0x40, 64, unix.IPPROTO_TCP
+	binary.BigEndian.PutUint16(ip[2:], 40)
+	binary.NativeEndian.PutUint32(ip[12:], of.Client)
+	binary.NativeEndian.PutUint32(ip[16:], of.Address)
+	binary.BigEndian.PutUint16(ip[10:], sum(ip))
+	binary.NativeEndian.PutUint16(tcp, of.ClientPort)
+	binary.NativeEndian.PutUint16(tcp[2:], of.Port)
+	binary.BigEndian.PutUint32(tcp[4:], passed-1)
+	tcp[12], tcp[13] = 5<<4, 0x10
+	// The sum is also over the addresses, the protocol and the length.
+	over := append([]byte{0, unix.IPPROTO_TCP, 0, 20}, ip[12:20]...)
+	binary.BigEndian.PutUint16(tcp[16:], sum(append(over, tcp...)))
 	return frame
 }
 

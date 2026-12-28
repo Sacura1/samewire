@@ -57,7 +57,8 @@ type Settings struct {
 	Socket    string
 	Metrics   string // address to serve metrics at, or nothing
 	Version   string
-	Records   string // of forks in the making
+	Records   string        // of forks in the making
+	Renew     time.Duration // how often at the most a standby is made anew for connections that differ, or 0
 }
 
 type tapState struct {
@@ -104,6 +105,14 @@ type Daemon struct {
 	watchers map[chan Happening]struct{}
 	refresh  chan chan error
 	unknown  bool
+	looks    uint64        // done without a failure
+	idle     bool          // there is no worker to run beside
+	hurry    chan struct{} // another worker says the labels have changed
+	standbys map[holding]*standbyState
+	leaving  map[uint64]time.Time // pairs that no label names, by when they were made: since when
+	flowsAt  time.Time
+
+	labelling sync.Mutex // held while this daemon changes labels
 }
 
 // Happening is something worth telling.
@@ -122,6 +131,7 @@ func Run(ctx context.Context, settings Settings, log *slog.Logger) error {
 		settings: settings, log: log,
 		policies: map[uint64]policy.Policy{}, problems: map[string]string{},
 		watchers: map[chan Happening]struct{}{}, asleep: map[virtax.Address][]virtax.Address{}, refresh: make(chan chan error),
+		hurry: make(chan struct{}, 1), standbys: map[holding]*standbyState{}, leaving: map[uint64]time.Time{},
 	}
 	wire, err := openWire()
 	if err != nil {
@@ -135,6 +145,7 @@ func Run(ctx context.Context, settings Settings, log *slog.Logger) error {
 	defer stop()
 	go d.askPolicies(ctx)
 	go d.recoverForks(ctx)
+	go d.dismissAll(ctx)
 	waiting := false
 	for {
 		err := d.runBeside(ctx)
@@ -142,6 +153,7 @@ func Run(ctx context.Context, settings Settings, log *slog.Logger) error {
 			return nil
 		}
 		if errors.Is(err, virtax.ErrNotHere) {
+			d.setIdle(true)
 			if !waiting {
 				log.Info("waiting for virtax's worker", "why", err)
 			}
@@ -160,6 +172,12 @@ func Run(ctx context.Context, settings Settings, log *slog.Logger) error {
 	}
 }
 
+func (d *Daemon) setIdle(is bool) {
+	d.mutex.Lock()
+	defer d.mutex.Unlock()
+	d.idle = is
+}
+
 // runBeside runs beside the virtax worker of now, until it makes its maps anew.
 func (d *Daemon) runBeside(ctx context.Context) error {
 	theirs, err := virtax.OpenMaps(d.settings.Pins)
@@ -167,6 +185,8 @@ func (d *Daemon) runBeside(ctx context.Context) error {
 		return err
 	}
 	defer theirs.Close()
+	d.setIdle(false)
+	began := time.Now()
 	loaded, err := engine.Load(theirs, d.settings.OwnPins)
 	if err != nil {
 		return err
@@ -197,21 +217,14 @@ func (d *Daemon) runBeside(ctx context.Context) error {
 		d.engine, d.theirs = nil, nil
 		d.mutex.Unlock()
 	}()
-	d.log.Info("running", "version", d.settings.Version)
+	d.log.Info("running", "version", d.settings.Version, "loadedIn", time.Since(began).Round(time.Millisecond))
 
 	go d.readEvents(reader)
 	look := time.NewTicker(lookEvery)
 	defer look.Stop()
 	checked := time.Now()
 	for {
-		d.mutex.Lock()
-		err := d.look(time.Now())
-		d.mutex.Unlock()
-		if err != nil {
-			d.trouble("look", err)
-		} else {
-			d.trouble("look", nil)
-		}
+		d.trouble("look", d.lookLocked())
 		if time.Since(checked) > checkEvery {
 			if !theirs.Same(d.settings.Pins) {
 				return nil
@@ -220,10 +233,21 @@ func (d *Daemon) runBeside(ctx context.Context) error {
 		}
 		select {
 		case <-ctx.Done():
+			d.sayAway()
 			return nil
 		case <-look.C:
 		}
 	}
+}
+
+func (d *Daemon) lookLocked() error {
+	d.mutex.Lock()
+	defer d.mutex.Unlock() // also when it panics: the daemon then ends, and is started again
+	err := d.look(time.Now())
+	if err == nil {
+		d.looks++
+	}
+	return err
 }
 
 func (d *Daemon) trouble(what string, err error) {
@@ -352,6 +376,10 @@ func (d *Daemon) look(now time.Time) error {
 	if err := d.keepHolders(state, now); err != nil {
 		return err
 	}
+	if err := d.keepPairs(state, now); err != nil {
+		return err
+	}
+	d.forgetFlows(state, now)
 	d.restore(now)
 	return nil
 }
@@ -366,12 +394,9 @@ func (d *Daemon) dropOld(lans map[uint64]*engine.Lan, taps map[uint32]virtax.Add
 	var number uint64
 	var lan engine.Lan
 	var gone []uint64
-	entries := d.engine.Lans.Iterate()
-	if len(d.lans) != len(lans) {
-		for entries.Next(&number, &lan) {
-			if lans[number] == nil {
-				gone = append(gone, number)
-			}
+	for entries := d.engine.Lans.Iterate(); entries.Next(&number, &lan); {
+		if lans[number] == nil {
+			gone = append(gone, number)
 		}
 	}
 	for _, number := range gone {
@@ -409,6 +434,11 @@ func (d *Daemon) allow(state *virtax.State) error {
 		for _, block := range is.Moving {
 			want[allowKey(number, block)] = engine.Allowed{}
 		}
+		for _, label := range is.Standbys {
+			if only := d.onlyFor(number, label, state); only != 0 {
+				want[allowKey(number, netip.PrefixFrom(label.Address, 32))] = engine.Allowed{Only: uint32(only)}
+			}
+		}
 		for address, only := range is.Kept {
 			want[allowKey(number, netip.PrefixFrom(address, 32))] = engine.Allowed{Only: uint32(only)}
 		}
@@ -440,6 +470,18 @@ func (d *Daemon) allow(state *virtax.State) error {
 	return nil
 }
 
+// onlyFor is the one machine that may have an address which is to have a
+// standby: the label's, for as long as that is there. One that was taken over
+// from has the address still, and would claim it. While there is a pair, the
+// programs hear only the machine of the two that answers.
+func (d *Daemon) onlyFor(network uint64, label policy.Standby, state *virtax.State) virtax.Address {
+	active := virtax.AddressOf(label.Active)
+	if label.Made != 0 || state.Nets[active].Kind == 0 || state.Nets[active].Network != network {
+		return 0
+	}
+	return active
+}
+
 func allowKey(network uint64, block netip.Prefix) engine.AllowKey {
 	key := engine.AllowKey{Prefix: uint32(64 + block.Bits()), Address: uint32(virtax.AddressOf(block.Addr()))}
 	binary.NativeEndian.PutUint64(key.Network[:], network)
@@ -453,6 +495,11 @@ func (d *Daemon) permits(network uint64, address, machine virtax.Address) bool {
 	}
 	if only, kept := is.Kept[address.Addr()]; kept {
 		return is.On && only == machine
+	}
+	for _, label := range is.Standbys {
+		if only := d.onlyFor(network, label, d.state); label.Address == address.Addr() && only != 0 && only != machine {
+			return false
+		}
 	}
 	return is.On && slices.ContainsFunc(is.Moving, func(block netip.Prefix) bool { return block.Contains(address.Addr()) })
 }
@@ -490,6 +537,8 @@ func (d *Daemon) keepHolders(state *virtax.State, now time.Time) error {
 		switch {
 		case !d.permits(is.network, is.address, machine):
 			over = append(over, release{key, machine, false})
+		case !there && d.inPair(key):
+			held[is] = machine // the standby has it, and says so in a moment
 		case !there && now.Sub(d.missing[is]) > goneFor:
 			over = append(over, release{key, machine, true})
 		case there && net.Kind == virtax.Here && silent > releaseHere,
@@ -555,6 +604,11 @@ func (d *Daemon) keepHolders(state *virtax.State, now time.Time) error {
 		}
 	}
 	return nil
+}
+
+func (d *Daemon) inPair(key engine.MovingKey) bool {
+	var pair engine.Pair
+	return d.engine.Pairs.Lookup(key, &pair) == nil && pair.Mode != engine.PairReady && pair.Lost == 0
 }
 
 func (d *Daemon) askGroups(tap uint32, is *tapState, now time.Time) {
@@ -651,6 +705,13 @@ func (d *Daemon) event(e event, bytes []byte) {
 				_ = d.engine.Groups.Delete(key)
 			}
 		}
+	case engine.Look:
+		select {
+		case d.hurry <- struct{}{}:
+		default:
+		}
+	case engine.TookOver, engine.StandbyLost, engine.Apart:
+		d.standbyEvent(e)
 	case engine.Claimed, engine.Refused:
 		is := Happening{Kind: "claimed", Network: d.name(e.network), Address: e.address.String(), Machine: e.machine.String()}
 		if e.kind == engine.Refused {
@@ -712,6 +773,8 @@ func (d *Daemon) askPolicies(ctx context.Context) {
 			select {
 			case <-ctx.Done():
 				return
+			case <-d.hurry:
+				break waiting
 			case answer := <-d.refresh:
 				answer <- d.readPolicies(ctx)
 			case <-time.After(lookEvery):

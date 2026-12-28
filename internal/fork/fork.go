@@ -98,10 +98,16 @@ func (f Forker) Make(ctx context.Context, network virtax.Network, options Option
 	if err != nil {
 		return result, err
 	}
+	ready := map[string]bool{}
+	standbys, _ := policy.ParseStandbys(network.Labels[policy.Standbys])
+	for _, is := range standbys {
+		ready[is.Standby.String()] = is.Standby.IsValid()
+	}
 	var forked []*one
 	for _, machine := range machines {
-		if len(machine.On(network.ID)) == 0 {
-			continue
+		on := machine.On(network.ID)
+		if len(on) == 0 || ready[on[0].Address] {
+			continue // or the standby of one that is copied
 		}
 		if machine.Phase != "running" && machine.Phase != "paused" {
 			f.Say("%s is %s and stays out of the fork", machine.Name, machine.Phase)
@@ -396,16 +402,10 @@ func (f Forker) makeNetworks(ctx context.Context, main virtax.Network, forked []
 func (f Forker) start(ctx context.Context, each *one, networks map[string]string, options Options, undo *undoing) error {
 	name := options.Name + "-" + each.machine.Name
 	args := []string{"machine", "create", each.disks["boot"], "--point", each.point.ID, "--name", name, "--wait"}
+	args = append(args, each.blocks()...)
 	var kept []string
 	for _, device := range each.machine.Shape.Devices {
 		if device.Kind != "net" {
-			if device.Kind == "block" && device.Name != "boot" {
-				block := device.Name + "=" + each.disks[device.Name]
-				if device.Path != "" {
-					block += ":" + device.Path
-				}
-				args = append(args, "--block", block)
-			}
 			continue
 		}
 		args = append(args, "--net", device.Name+"="+networks[device.Network])
@@ -430,6 +430,7 @@ func (f Forker) start(ctx context.Context, each *one, networks map[string]string
 	}
 	labels[policy.Kept] = strings.Join(kept, ",")
 	labels[made] = options.Name
+	delete(labels, policy.StandbyOf)
 	for _, label := range slices.Sorted(maps.Keys(labels)) {
 		args = append(args, "--label", label+"="+labels[label])
 	}
@@ -461,7 +462,7 @@ func (f Forker) Remove(ctx context.Context, network virtax.Network) (int, error)
 			}
 		}
 	}
-	err = all(on, func(machine virtax.Machine) error { return f.removeMachine(ctx, machine.ID, machine.Phase) })
+	err = all(on, func(machine virtax.Machine) error { return f.removeMachine(ctx, machine.ID, machine.Phase, false) })
 	if err != nil {
 		return 0, err
 	}
@@ -479,14 +480,20 @@ func (f Forker) Remove(ctx context.Context, network virtax.Network) (int, error)
 	return len(on), nil
 }
 
-func (f Forker) removeMachine(ctx context.Context, id, phase string) error {
+// removeMachine removes a machine with its disks. At once is for one that is a
+// copy no one has used: what runs in it is not asked to end, and to tell others.
+func (f Forker) removeMachine(ctx context.Context, id, phase string, atOnce bool) error {
 	if phase != "stopped" && phase != "hibernated" {
 		if phase == "paused" {
 			if _, err := f.API.Run(ctx, nil, "machine", "resume", id, "--wait"); err != nil {
 				return err
 			}
 		}
-		if _, err := f.API.Run(ctx, nil, "machine", "stop", id, "--wait"); err != nil {
+		args := []string{"machine", "stop", id, "--wait"}
+		if atOnce {
+			args = append(args, "--force")
+		}
+		if _, err := f.API.Run(ctx, nil, args...); err != nil {
 			return err
 		}
 	}
@@ -512,7 +519,7 @@ func (u *undoing) add(kind, id string) {
 }
 
 func (u *undoing) all(ctx context.Context, f Forker) {
-	_ = all(u.made["machine"], func(id string) error { return f.removeMachine(ctx, id, "") })
+	_ = all(u.made["machine"], func(id string) error { return f.removeMachine(ctx, id, "", true) })
 	for _, kind := range []string{"disk", "network", "point"} {
 		for _, id := range u.made[kind] {
 			_, err := f.API.Run(ctx, nil, kind, "remove", id)

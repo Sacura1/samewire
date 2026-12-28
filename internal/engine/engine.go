@@ -6,6 +6,7 @@
 package engine
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
@@ -44,14 +45,63 @@ type (
 	PortState = bpfPort
 	Counts    = bpfCounts
 	Event     = bpfEvent
+	Pair      = bpfPair
+	Flow      = bpfFlow
+	FlowKey   = bpfFlowKey
+	Skew      = bpfSkew
 )
 
 // What an event tells.
 const (
-	Claimed = 1
-	Refused = 2
-	IGMP    = 3
+	Claimed     = 1
+	Refused     = 2
+	IGMP        = 3
+	TookOver    = 4
+	StandbyLost = 5
+	Apart       = 6
+	Look        = 7
 )
+
+// What a pair of machines with one address is at.
+const (
+	PairReady = 1
+	PairLive  = 2
+	PairAlone = 3
+)
+
+// What is known of a flow.
+const (
+	FlowOpened = 1
+	FlowApart  = 2
+	FlowClient = 4
+	FlowOver   = 8
+
+	SkewOver = 1
+
+	SideKnown = 1
+	SideEnds  = 4
+)
+
+// What one worker's daemon says to the others.
+const (
+	SaysKeeper = 1
+	SaysLook   = 2
+	SaysAway   = 3
+	SaysEnded  = 4
+)
+
+// Say gives the other workers' daemons a message.
+func (e *Engine) Say(what uint16, network uint64, address uint32, made uint64) error {
+	frame := make([]byte, 36)
+	frame[0], frame[6] = 2, 2
+	binary.BigEndian.PutUint16(frame[12:], 0x88b5)
+	binary.NativeEndian.PutUint16(frame[14:], what)
+	binary.NativeEndian.PutUint32(frame[16:], address)
+	binary.NativeEndian.PutUint64(frame[20:], network)
+	binary.NativeEndian.PutUint64(frame[28:], made)
+	_, err := e.ToDaemons.Run(&ebpf.RunOptions{Data: frame})
+	return err
+}
 
 // The counters, in the program's order.
 var CounterNames = []string{"broadcast", "multicast", "copies", "to_workers", "from_workers",

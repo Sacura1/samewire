@@ -1,16 +1,45 @@
 # Samewire
 
-Samewire makes [virtax](https://github.com/boxd-sh/virtax) private networks behave like one wire.
+Samewire makes [virtax](https://github.com/boxd-sh/virtax) private networks behave like one wire, and keeps a machine's connections open when that machine dies.
 
-A virtax network carries traffic from one machine to another machine, and nothing else. Software that expects a real LAN does not work on it: a broadcast reaches nobody, a multicast group has no members, and an address cannot move from one machine to another. Samewire adds these, beside an unmodified virtax:
+A virtax network carries traffic from one machine to another machine, and nothing else. Software that expects a real LAN does not work on it: a broadcast reaches nobody, a multicast group has no members, and an address cannot move from one machine to another. Samewire adds these, and two things no wire can do, beside an unmodified virtax:
 
 - **Broadcast and multicast** between the machines of a network, on one worker or across many. mDNS, VRRP, ROS 2 discovery and the like work as they are shipped.
 - **Addresses that move.** Allow an address on a network, and whichever machine announces it has it. keepalived fails over as it does on hardware. A machine keeps its addresses when virtax moves it to another worker or wakes it.
+- **Hot standbys.** `samewire standby NETWORK ADDRESS` keeps a second running copy of the machine that holds an address. When the machine dies, or its whole server does, the copy goes on with the same open TCP connections. Clients see a pause of one to three seconds: no reset, no reconnecting, no lost bytes. PostgreSQL sessions, Redis and TLS downloads carry on, with nothing changed in the client or in the service.
 - **Live network forks.** `samewire fork NETWORK` copies every running machine of a network, with memory and disks, at one instant, onto a network of its own. In the copy each machine is still reached at its old address, so TCP connections between the machines carry on, in the original and in the copy.
 
 Nothing is installed in your machines, and virtax is not patched.
 
 ## What it looks like
+
+### A machine dies, its connections do not
+
+```console
+$ sudo samewire standby shop 192.168.90.50
+copying 10.200.0.2, which holds 192.168.90.50
+10.200.0.4 is ready to take 192.168.90.50 over from 10.200.0.2, after 2.9 s
+
+$ sudo samewire watch
+14:58:49.198  shop: 10.200.0.4 took 192.168.90.50 over from 10.200.0.2, connections and all
+14:59:04.197  shop: 10.200.0.5 is ready to take 192.168.90.50 over from 10.200.0.4
+```
+
+What the tests do to it, on real virtax, while clients check every byte they get:
+
+| What happens | What the clients see |
+| - | - |
+| The machine is killed, with 27 connections open, some sending or receiving without end | none broken, longest wait 1.6 s |
+| Its successor is killed too, half a minute later | none broken, longest wait 3.2 s |
+| It is killed in the middle of a PostgreSQL session with a temporary table, 300 Redis `INCR`s and a 48 MB download over TLS | the same session goes on, every `INCR` counted once, the file is intact |
+| The server it runs on freezes, and comes back 30 seconds later | 364,768 answers, none broken, longest wait 3.2 s |
+| It is moved live to another server and back, and Samewire is killed on both | none broken |
+
+The first three and the last are [test/standby.sh](test/standby.sh), [test/databases.sh](test/databases.sh) and [test/upkeep.sh](test/upkeep.sh). The frozen server was done by hand, as it takes a server to freeze.
+
+A standby is a second machine that runs everything the first one runs, so read [what it is not for](docs/how-it-works.md#what-a-standby-is-not-for) before you give one to a service that itself calls out to others.
+
+### Shipped software finds its LAN
 
 The same two machines with a stock keepalived, first without Samewire and then with it:
 
@@ -21,6 +50,8 @@ The same two machines with a stock keepalived, first without Samewire and then w
 | ROS 2 topic between two machines | nothing arrives | arrives |
 
 [test/software.sh](test/software.sh) is that comparison. Run it yourself, with `OFF=1` for the first column.
+
+### A running network is copied
 
 ```console
 $ sudo samewire vip add web 192.168.80.10
@@ -67,6 +98,8 @@ With several workers, let UDP port 14790 through between them, and only between 
 | `samewire status [NETWORK]` | machines, groups and their members, moving addresses and who has them, counters |
 | `samewire watch` | follows addresses as they are claimed, moved, released and refused |
 | `samewire vip add NETWORK ADDRESS...` | lets addresses or blocks move between the network's machines |
+| `samewire standby NETWORK ADDRESS` | keeps a running copy of the machine that holds the address ready to take over |
+| `samewire standby list [NETWORK]`, `standby remove NETWORK ADDRESS` | shows the standbys and how many connections each has; removes one |
 | `samewire limit NETWORK PACKETS` | how many packets a second each machine may send to everyone (1000 unless changed) |
 | `samewire off NETWORK`, `on NETWORK` | leaves a network as virtax has it, and back |
 | `samewire fork NETWORK [--name NAME] [--sealed]` | copies the running network; a sealed copy reaches nothing outside |
@@ -78,6 +111,8 @@ Settings are labels on virtax's networks, so a change made on one worker is foll
 
 ## What is new here
 
+- **TCP that outlives its machine, without the machine knowing.** Two copies of a running machine get the same input. A packet program compares what the two say on each connection, translates between their sequence numbers, timestamps and acknowledgements, and lets the client hear the active one alone. Neither the guest's kernel, nor the service, nor the client takes part.
+- **A standby made from a machine at work.** It starts as a copy of the memory, so it has the connections that were open before anyone asked for a standby. After a takeover the next standby is made by itself.
 - **An eBPF engine ahead of virtax's own.** Virtax attaches a program to each machine's tap that drops broadcast, multicast and foreign addresses. Samewire attaches ahead of it, takes just those packets, and leaves all others to virtax. It reads virtax's own maps to know who is on which network, so the two cannot disagree.
 - **Isolation that does not trust the packet.** A packet's network follows from the tap it came from, never from what it says. A machine can only hold addresses you allowed on its network, and two networks can use the same address.
 - **Multicast that is not a flood.** Samewire asks machines for their groups and copies a group's packets only to its members. Each machine has a limit on what it sends to everyone.
@@ -90,14 +125,18 @@ Settings are labels on virtax's networks, so a change made on one worker is foll
 
 ```sh
 make test                      # needs nothing
+make engine-test               # needs root: the packet programs under real TCP, with loss, deaths and drift
 export VIRTAX_API=... VIRTAX_API_KEY=...
 ./test/network.sh              # broadcast, multicast, limits, moving addresses
 ./test/fork.sh                 # forks with open connections, and forks of forks
 ./test/software.sh             # keepalived, avahi and ROS 2
-./test/workers.sh              # all of it between two workers, and a live move
+./test/standby.sh              # a machine dies with its connections open, and then its successor
+./test/databases.sh            # the same under PostgreSQL, Redis and nginx with TLS
+./test/workers.sh              # broadcast, addresses and forks between two workers, and a live move
+./test/upkeep.sh               # standbys between two workers: daemons killed, machines moved
 ```
 
-The last four make machines on a real cluster, on networks of their own, and remove them.
+Those in `test` make machines on a real cluster, on networks of their own, and remove them.
 
 ## Licence
 

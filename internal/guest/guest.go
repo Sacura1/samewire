@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package guest gives a running machine addresses beside the one it has.
+// Package guest gives a running machine addresses beside the one it has, and
+// the name of another.
 package guest
 
 import (
@@ -11,6 +12,7 @@ import (
 	"maps"
 	"net/netip"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/Sacura1/samewire/internal/virtax"
@@ -29,11 +31,35 @@ var ErrOwnSystem = errors.New("the machine boots a system of its own: nothing ca
 // Give adds the addresses, by the names of the devices, and has the machine
 // announce them. Addresses that are there already stay.
 func Give(ctx context.Context, api virtax.API, machine virtax.Machine, addresses map[string][]netip.Addr) error {
-	if len(addresses) == 0 {
+	var args []string
+	for _, device := range slices.Sorted(maps.Keys(addresses)) {
+		for _, address := range addresses[device] {
+			args = append(args, device+"="+address.String())
+		}
+	}
+	if len(args) == 0 {
 		return nil
 	}
+	_, err := run(ctx, api, machine, args...)
+	return err
+}
+
+// Hostname is the name the machine's programs know it by.
+func Hostname(ctx context.Context, api virtax.API, machine virtax.Machine) (string, error) {
+	out, err := run(ctx, api, machine, "@hostname")
+	return strings.TrimSpace(string(out)), err
+}
+
+// Become gives a machine an address and the name of the one it stands by for:
+// what its programs say with it is then the same.
+func Become(ctx context.Context, api virtax.API, machine virtax.Machine, name, device string, address netip.Addr) error {
+	_, err := run(ctx, api, machine, "@hostname="+name, device+"="+address.String())
+	return err
+}
+
+func run(ctx context.Context, api virtax.API, machine virtax.Machine, with ...string) ([]byte, error) {
 	if machine.Shape.Kind != "oci" {
-		return ErrOwnSystem
+		return nil, ErrOwnSystem
 	}
 	program := x86
 	if machine.Needs.Architecture == "arm64" {
@@ -41,19 +67,13 @@ func Give(ctx context.Context, api virtax.API, machine virtax.Machine, addresses
 	}
 	// A name of its own: two may be at it at the same time.
 	path := "/.samewire-" + rand.Text()
-	args := []string{"machine", "exec", "--user", "0", machine.ID, "--", path}
-	for _, device := range slices.Sorted(maps.Keys(addresses)) {
-		for _, address := range addresses[device] {
-			args = append(args, device+"="+address.String())
-		}
-	}
 	var err error
 	for try := range 5 {
 		if try > 0 {
 			// It has only just come, and does not answer yet.
 			select {
 			case <-ctx.Done():
-				return ctx.Err()
+				return nil, ctx.Err()
 			case <-time.After(200 * time.Millisecond):
 			}
 		}
@@ -62,11 +82,10 @@ func Give(ctx context.Context, api virtax.API, machine virtax.Machine, addresses
 		}
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() {
 		_, _ = api.Run(context.WithoutCancel(ctx), nil, "machine", "fs", "remove", machine.ID, path)
 	}()
-	_, err = api.Run(ctx, nil, args...)
-	return err
+	return api.Run(ctx, nil, append([]string{"machine", "exec", "--user", "0", machine.ID, "--", path}, with...)...)
 }

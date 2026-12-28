@@ -48,6 +48,65 @@ type bpfEvent struct {
 	Bytes   [512]uint8
 }
 
+type bpfFlow struct {
+	_    structs.HostLayout
+	Lock struct {
+		_   structs.HostLayout
+		Val uint32
+	}
+	Is           uint32
+	Made         uint64
+	Seen         uint64
+	Behind       uint64
+	ClientSent   uint32
+	ClientGot    uint32
+	ClientWindow uint32
+	ClientStamp  uint32
+	Confirmed    uint32
+	Told         uint32
+	Opened       uint32
+	Whose        uint32
+	Window       uint32
+	Given        uint32
+	Shown        uint32
+	_            [4]byte
+	Side         [2]struct {
+		_       structs.HostLayout
+		Is      uint32
+		Sent    uint32
+		Got     uint32
+		Start   uint32
+		Stamp   uint32
+		Window  uint32
+		End     uint32
+		Tries   uint32
+		Since   uint64
+		Tried   uint64
+		Stamped uint64
+		Ended   uint64
+		Said    struct {
+			_     structs.HostLayout
+			At    uint32
+			From  uint32
+			Cell  uint32
+			Mix   uint32
+			Begun uint32
+		}
+		_    [4]byte
+		Ring [32]uint64
+	}
+}
+
+type bpfFlowKey struct {
+	_          structs.HostLayout
+	Network    uint64
+	Address    uint32
+	Client     uint32
+	Port       uint16
+	ClientPort uint16
+	Machine    uint32
+}
+
 type bpfGroupKey struct {
 	_     structs.HostLayout
 	Tap   uint32
@@ -80,11 +139,172 @@ type bpfMovingKey struct {
 	Pad     uint32
 }
 
+type bpfPair struct {
+	_       structs.HostLayout
+	Machine [2]uint32
+	Active  uint32
+	Mode    uint32
+	Keeper  uint32
+	Lost    uint32
+	Made    uint64
+	Heard   uint64
+	Spoke   [2]uint64
+}
+
 type bpfPort struct {
 	_       structs.HostLayout
 	Tokens  uint64
 	Last    uint64
 	Snooped uint64
+}
+
+type bpfRoom struct {
+	_     structs.HostLayout
+	Sacks struct {
+		_     structs.HostLayout
+		Add   uint32
+		Limit uint32
+		To    uint32
+		Kept  uint32
+		Count uint32
+	}
+	_      [4]byte
+	Saying struct {
+		_        structs.HostLayout
+		Network  uint64
+		Address  uint32
+		Client   uint32
+		Target   uint32
+		Machine  uint32
+		What     uint32
+		Confirm  uint32
+		Window   uint32
+		Shown    uint32
+		OtherGot uint32
+		Active   uint32
+		BareAck  uint32
+		Summed   uint32
+	}
+	Speaker bpfFlowKey
+	Tunnel  struct {
+		_           structs.HostLayout
+		TunnelId    uint32
+		RemoteIpv4  uint32
+		_           [12]byte
+		TunnelTos   uint8
+		TunnelTtl   uint8
+		TunnelExt   uint16
+		TunnelLabel uint32
+		LocalIpv4   uint32
+		_           [12]byte
+	}
+	Opening struct {
+		_          structs.HostLayout
+		MyStart    uint32
+		MyStamp    uint32
+		OtherStart uint32
+		OtherStamp uint32
+	}
+	_         [4]byte
+	Service   bpfService
+	ServiceIs bpfServiceIs
+	Own       bpfFlowKey
+	Apart     bpfFlowKey
+	Segment   struct {
+		_          structs.HostLayout
+		Key        bpfFlowKey
+		Seq        uint32
+		End        uint32
+		Ack        uint32
+		Stamp      uint32
+		Echo       uint32
+		Length     uint32
+		Head       uint32
+		At         uint32
+		Window     uint16
+		Flags      uint16
+		StampsAt   uint8
+		SackAt     uint8
+		SackLength uint8
+		_          [1]byte
+		Blocks     [8]uint32
+	}
+	Now   [64]uint8
+	Want  [64]uint8
+	Piece [520]uint8
+	Said  struct {
+		_     structs.HostLayout
+		At    uint32
+		From  uint32
+		Cell  uint32
+		Mix   uint32
+		Begun uint32
+	}
+	Sums     [18]uint32
+	SumsAt   [18]uint32
+	SumCount uint32
+	Bare     struct {
+		_        structs.HostLayout
+		From     uint32
+		To       uint32
+		FromPort uint16
+		ToPort   uint16
+		Seq      uint32
+		Ack      uint32
+		Stamp    uint32
+		Echo     uint32
+		Window   uint16
+		Flags    uint8
+		Stamps   uint8
+	}
+	Self struct {
+		_        structs.HostLayout
+		From     uint32
+		To       uint32
+		FromPort uint16
+		ToPort   uint16
+		Seq      uint32
+		Ack      uint32
+		Stamp    uint32
+		Echo     uint32
+		Window   uint16
+		Flags    uint8
+		Stamps   uint8
+	}
+	Made     [52]uint8
+	Ip       [20]uint8
+	Speaking bpfSkew
+	Standing bpfSkew
+	Blank    [768]uint8
+}
+
+type bpfService struct {
+	_       structs.HostLayout
+	Network uint64
+	Address uint32
+	Port    uint32
+}
+
+type bpfServiceIs struct {
+	_      structs.HostLayout
+	Made   uint64
+	Opened uint32
+	Apart  uint32
+	Passed uint32
+	Unused uint32
+}
+
+type bpfSkew struct {
+	_      structs.HostLayout
+	Seq    uint32
+	Clock  uint32
+	Sent   uint32
+	Stamp  uint32
+	Is     uint32
+	_      [4]byte
+	Seen   uint64
+	Got    uint32
+	Unused uint32
 }
 
 type bpfVirtaxConfig struct {
@@ -120,17 +340,23 @@ const (
 	bpfMapAllow        = "allow"
 	bpfMapCounters     = "counters"
 	bpfMapEvents       = "events"
+	bpfMapFlows        = "flows"
 	bpfMapGroups       = "groups"
 	bpfMapHolders      = "holders"
 	bpfMapLans         = "lans"
+	bpfMapPairs        = "pairs"
 	bpfMapPorts        = "ports"
+	bpfMapRooms        = "rooms"
+	bpfMapServices     = "services"
 	bpfMapSettings     = "settings"
+	bpfMapSkews        = "skews"
 	bpfMapVirtaxConfig = "virtax_config"
 	bpfMapVirtaxNets   = "virtax_nets"
 	bpfMapVirtaxTaps   = "virtax_taps"
 	bpfMapVirtaxUnder  = "virtax_under"
 	bpfProgAtTap       = "at_tap"
 	bpfProgAtTunnel    = "at_tunnel"
+	bpfProgToDaemons   = "to_daemons"
 	bpfVarUnusedEvent  = "unused_event"
 )
 
@@ -176,8 +402,9 @@ type bpfSpecs struct {
 //
 // It can be passed ebpf.CollectionSpec.Assign.
 type bpfProgramSpecs struct {
-	AtTap    *ebpf.ProgramSpec `ebpf:"at_tap"`
-	AtTunnel *ebpf.ProgramSpec `ebpf:"at_tunnel"`
+	AtTap     *ebpf.ProgramSpec `ebpf:"at_tap"`
+	AtTunnel  *ebpf.ProgramSpec `ebpf:"at_tunnel"`
+	ToDaemons *ebpf.ProgramSpec `ebpf:"to_daemons"`
 }
 
 // bpfMapSpecs contains maps before they are loaded into the kernel.
@@ -187,11 +414,16 @@ type bpfMapSpecs struct {
 	Allow        *ebpf.MapSpec `ebpf:"allow"`
 	Counters     *ebpf.MapSpec `ebpf:"counters"`
 	Events       *ebpf.MapSpec `ebpf:"events"`
+	Flows        *ebpf.MapSpec `ebpf:"flows"`
 	Groups       *ebpf.MapSpec `ebpf:"groups"`
 	Holders      *ebpf.MapSpec `ebpf:"holders"`
 	Lans         *ebpf.MapSpec `ebpf:"lans"`
+	Pairs        *ebpf.MapSpec `ebpf:"pairs"`
 	Ports        *ebpf.MapSpec `ebpf:"ports"`
+	Rooms        *ebpf.MapSpec `ebpf:"rooms"`
+	Services     *ebpf.MapSpec `ebpf:"services"`
 	Settings     *ebpf.MapSpec `ebpf:"settings"`
+	Skews        *ebpf.MapSpec `ebpf:"skews"`
 	VirtaxConfig *ebpf.MapSpec `ebpf:"virtax_config"`
 	VirtaxNets   *ebpf.MapSpec `ebpf:"virtax_nets"`
 	VirtaxTaps   *ebpf.MapSpec `ebpf:"virtax_taps"`
@@ -228,11 +460,16 @@ type bpfMaps struct {
 	Allow        *ebpf.Map `ebpf:"allow"`
 	Counters     *ebpf.Map `ebpf:"counters"`
 	Events       *ebpf.Map `ebpf:"events"`
+	Flows        *ebpf.Map `ebpf:"flows"`
 	Groups       *ebpf.Map `ebpf:"groups"`
 	Holders      *ebpf.Map `ebpf:"holders"`
 	Lans         *ebpf.Map `ebpf:"lans"`
+	Pairs        *ebpf.Map `ebpf:"pairs"`
 	Ports        *ebpf.Map `ebpf:"ports"`
+	Rooms        *ebpf.Map `ebpf:"rooms"`
+	Services     *ebpf.Map `ebpf:"services"`
 	Settings     *ebpf.Map `ebpf:"settings"`
+	Skews        *ebpf.Map `ebpf:"skews"`
 	VirtaxConfig *ebpf.Map `ebpf:"virtax_config"`
 	VirtaxNets   *ebpf.Map `ebpf:"virtax_nets"`
 	VirtaxTaps   *ebpf.Map `ebpf:"virtax_taps"`
@@ -244,11 +481,16 @@ func (m *bpfMaps) Close() error {
 		m.Allow,
 		m.Counters,
 		m.Events,
+		m.Flows,
 		m.Groups,
 		m.Holders,
 		m.Lans,
+		m.Pairs,
 		m.Ports,
+		m.Rooms,
+		m.Services,
 		m.Settings,
+		m.Skews,
 		m.VirtaxConfig,
 		m.VirtaxNets,
 		m.VirtaxTaps,
@@ -267,14 +509,16 @@ type bpfVariables struct {
 //
 // It can be passed to loadBpfObjects or ebpf.CollectionSpec.LoadAndAssign.
 type bpfPrograms struct {
-	AtTap    *ebpf.Program `ebpf:"at_tap"`
-	AtTunnel *ebpf.Program `ebpf:"at_tunnel"`
+	AtTap     *ebpf.Program `ebpf:"at_tap"`
+	AtTunnel  *ebpf.Program `ebpf:"at_tunnel"`
+	ToDaemons *ebpf.Program `ebpf:"to_daemons"`
 }
 
 func (p *bpfPrograms) Close() error {
 	return _BpfClose(
 		p.AtTap,
 		p.AtTunnel,
+		p.ToDaemons,
 	)
 }
 

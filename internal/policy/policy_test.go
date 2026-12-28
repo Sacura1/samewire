@@ -46,3 +46,35 @@ func TestKeptAddressesAreReadByDevice(t *testing.T) {
 		t.Fatalf("%v", kept)
 	}
 }
+
+func TestStandbysAreReadAsWritten(t *testing.T) {
+	text := "192.168.90.10=10.200.0.3,192.168.90.11=10.200.0.4/@172.16.0.2/lk3j,192.168.90.12=10.200.0.5/10.200.0.6@172.16.0.1/zz9"
+	all, err := ParseStandbys(text)
+	if err != nil || len(all) != 3 {
+		t.Fatalf("%v %v", all, err)
+	}
+	if wanted := all[0]; wanted.Made != 0 || wanted.Standby.IsValid() || wanted.Worker.IsValid() {
+		t.Errorf("one that is only wanted: %+v", wanted)
+	}
+	if making := all[1]; making.Made == 0 || making.Standby.IsValid() || making.Worker.String() != "172.16.0.2" {
+		t.Errorf("one that is being made: %+v", making)
+	}
+	if ready := all[2]; ready.Standby.String() != "10.200.0.6" || ready.Active.String() != "10.200.0.5" || ready.Worker.String() != "172.16.0.1" {
+		t.Errorf("one that is ready: %+v", ready)
+	}
+	if again := StandbyText(all); again != text {
+		t.Errorf("written as %s", again)
+	}
+}
+
+func TestStandbysThatMakeNoSenseAreRefused(t *testing.T) {
+	for _, text := range []string{"192.168.90.10", "192.168.90.10=", "fd00::1=10.0.0.1", "192.168.90.10=10.0.0.1/10.0.0.2",
+		"192.168.90.10=10.0.0.1/10.0.0.2@172.16.0.1/", "192.168.90.10=10.0.0.1/10.0.0.2/zz9", "192.168.90.10=10.0.0.1/x@172.16.0.1/zz9"} {
+		if all, err := ParseStandbys(text); err == nil {
+			t.Errorf("%q was read as %+v", text, all)
+		}
+	}
+	if all, err := ParseStandbys("192.168.90.10=10.0.0.1, 192.168.90.10=10.0.0.2"); err != nil || len(all) != 1 {
+		t.Errorf("an address said twice: %+v %v", all, err)
+	}
+}

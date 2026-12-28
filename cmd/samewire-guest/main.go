@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// samewire-guest runs once inside a forked machine: it gives a network device
-// one more address, the one the machine had where it was forked, and says so
-// to the network. It needs nothing of the machine's image.
+// samewire-guest runs once inside a machine: it gives a network device one more
+// address, such as the one a forked machine had where it was forked, and says
+// so to the network. With @hostname it writes the machine's own name out, and
+// with @hostname=NAME it sets it. It needs nothing of the machine's image.
 package main
 
 import (
@@ -19,7 +20,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: samewire-guest DEVICE=ADDRESS...")
+		fmt.Fprintln(os.Stderr, "usage: samewire-guest [@hostname[=NAME]] DEVICE=ADDRESS...")
 		os.Exit(2)
 	}
 	for _, arg := range os.Args[1:] {
@@ -31,7 +32,15 @@ func main() {
 }
 
 func keep(arg string) error {
-	name, text, _ := strings.Cut(arg, "=")
+	name, text, set := strings.Cut(arg, "=")
+	if name == "@hostname" && set {
+		return unix.Sethostname([]byte(text))
+	}
+	if name == "@hostname" {
+		is, err := os.Hostname()
+		fmt.Println(is)
+		return err
+	}
 	address, err := netip.ParseAddr(text)
 	if err != nil || !address.Is4() {
 		return fmt.Errorf("%q is not an IPv4 address", text)

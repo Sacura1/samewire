@@ -48,7 +48,7 @@ in_machine b1 ip address add $vip/32 dev eth0; until_ok 6 sh -c "$S status $(net
 is "the other network has the same address for itself" "$(in_machine a1 python3 -c "$ask" $vip | tr -d '\r')" "$run-a2 1 hi"
 in_machine a2 ip address del $vip/32 dev eth0; in_machine a3 ip address add $vip/32 dev eth0; in_machine a3 arping -q -U -c 1 -I eth0 $vip
 is "after it moves, TCP reaches the new machine" "$(in_machine a1 python3 -c "$ask" $vip | tr -d '\r')" "$run-a3 1 hi"
-$S watch --once | grep -q "$vip moved from $(address a2) to $(address a3)" && ok "the move is told" || no "the move was not told"
+$S watch --once | grep "$run-" | grep -q "$vip moved from $(address a2) to $(address a3)" && ok "the move is told" || no "the move was not told"
 in_machine a2 ip address add "$(address a1)"/32 dev eth0; in_machine a2 arping -q -U -c 2 -I eth0 "$(address a1)"; sleep 0.3
 is "a machine cannot take another's own address" "$(in_machine a3 python3 -c "$ask" "$(address a1)" | tr -d '\r')" "$run-a1 1 hi"
 in_machine a2 ip address del "$(address a1)"/32 dev eth0

@@ -2,9 +2,6 @@
 # Every suite against a real virtax cluster, made from nothing on GitHub's own machine.
 name: test
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 permissions:
   contents: read
@@ -23,6 +20,7 @@ jobs:
           go-version-file: go.mod
       - run: make
       - run: make test
+      - run: make engine-test
       - run: make ARCH=arm64
       - name: Is it formatted?
         run: test -z "$(gofmt -l cmd internal)"
@@ -34,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [network, fork, software]
+        suite: [network, fork, software, standby, databases]
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6

@@ -5,6 +5,7 @@ package fork
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -171,6 +172,17 @@ func (f Forker) takeBack(ctx context.Context, path string) error {
 	}
 	undo := &undoing{made: left.made}
 	undo.all(ctx, f)
+	if len(left.made["machine"]) > 0 {
+		machines, err := f.API.Machines(ctx)
+		if err != nil {
+			return err
+		}
+		for _, is := range machines {
+			if slices.Contains(left.made["machine"], is.ID) {
+				return fmt.Errorf("%s could not be removed yet: it is %s on %s", is.Name, is.Phase, cmp.Or(is.Worker, "no worker"))
+			}
+		}
+	}
 	return os.Remove(path)
 }
 

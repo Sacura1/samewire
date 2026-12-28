@@ -8,8 +8,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 )
 
@@ -118,6 +120,84 @@ func (a API) Networks(ctx context.Context) ([]Network, error) {
 func (a API) Machines(ctx context.Context) ([]Machine, error) {
 	var answer struct{ Machines []Machine }
 	return answer.Machines, a.Ask(ctx, &answer, "machine", "list")
+}
+
+// Node is a host of the cluster.
+type Node struct {
+	Name       string `json:"name"`
+	Kind       string `json:"kind"`
+	At         string `json:"at"`
+	Health     string `json:"health"`
+	Membership string `json:"membership"`
+	Placement  string `json:"placement"`
+	Memory     uint64 `json:"memoryTotal"`
+	Given      uint64 `json:"memoryGiven"`
+	Has        struct {
+		Architecture string `json:"architecture"`
+	} `json:"has"`
+}
+
+// Workers are the cluster's workers that take machines now.
+func (a API) Workers(ctx context.Context) ([]Node, error) {
+	var answer struct{ Members []Node }
+	err := a.Ask(ctx, &answer, "node", "list")
+	return slices.DeleteFunc(answer.Members, func(is Node) bool {
+		return is.Kind != "worker" || is.Health != "alive" || is.Membership != "serving" || (is.Placement != "" && is.Placement != "included")
+	}), err
+}
+
+// ErrCrossed says that something else changed the labels at the same time.
+var ErrCrossed = errors.New("something else changed the network's labels at the same time")
+
+// Label changes some labels of a network, each to its value or, when that is
+// empty, away, and leaves the others. Virtax takes them all at once and knows
+// no condition, so they are read again afterwards.
+func (a API) Label(ctx context.Context, id string, change func(Network) (map[string]string, error)) error {
+	network, err := a.Network(ctx, id)
+	if err != nil {
+		return err
+	}
+	changes, err := change(network)
+	if err != nil {
+		return err
+	}
+	labels := maps.Clone(network.Labels)
+	if labels == nil {
+		labels = map[string]string{}
+	}
+	for name, value := range changes {
+		if value == "" {
+			delete(labels, name)
+		} else {
+			labels[name] = value
+		}
+	}
+	if maps.Equal(labels, network.Labels) {
+		return nil
+	}
+	args := []string{"network", "update", network.ID}
+	if len(labels) == 0 {
+		args = append(args, "--no-labels")
+	}
+	for _, each := range slices.Sorted(maps.Keys(labels)) {
+		args = append(args, "--label", each+"="+labels[each])
+	}
+	if err := a.Ask(ctx, nil, args...); err != nil {
+		if strings.Contains(err.Error(), "longer than it may be") {
+			return errors.New("virtax keeps no more than this in one label: use blocks, such as 192.168.50.0/28, in place of single addresses")
+		}
+		return err
+	}
+	after, err := a.Network(ctx, network.ID)
+	if err != nil {
+		return err
+	}
+	for name, value := range changes {
+		if after.Labels[name] != value {
+			return ErrCrossed
+		}
+	}
+	return nil
 }
 
 // ErrNoSuchNetwork says that no network has the name or id.

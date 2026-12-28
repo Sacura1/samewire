@@ -36,3 +36,11 @@ func TestTheShapesAreThoseOfTheMaps(t *testing.T) {
 		t.Fatal("a type does not have the size of virtax's value")
 	}
 }
+
+func TestNoAddressIsZero(t *testing.T) {
+	for _, none := range []netip.Addr{{}, netip.MustParseAddr("fd00::1")} {
+		if is := AddressOf(none); is != 0 {
+			t.Errorf("%v is %v", none, is)
+		}
+	}
+}

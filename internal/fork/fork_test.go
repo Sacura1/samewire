@@ -47,6 +47,7 @@ type thing struct {
 type cluster struct {
 	Calls  int
 	Next   int
+	Away   string // a machine whose worker does not answer
 	Things map[string][]*thing
 }
 
@@ -79,6 +80,10 @@ func standIn(path string, args []string) {
 		kill() // it is killed, and what it asked for is not done
 		writeCluster(path, is)
 		os.Exit(1)
+	}
+	if is.Away != "" && slices.Contains(args, is.Away) {
+		fmt.Fprintln(os.Stderr, "error: its worker does not answer")
+		os.Exit(3)
 	}
 	answer := is.do(args)
 	writeCluster(path, is)
@@ -367,5 +372,35 @@ func TestRecordCutOffInTheMiddle(t *testing.T) {
 {"do":"disk","i`))
 	if left.name != "copy" || !slices.Equal(left.held, []string{"b"}) || !slices.Equal(left.made["disk"], []string{"d1"}) {
 		t.Errorf("read %+v", left)
+	}
+}
+
+// A standby whose worker has failed is removed when that is back, and not forgotten.
+func TestDismissedWhileItsWorkerIsAway(t *testing.T) {
+	directory := newCluster(t)
+	path := filepath.Join(directory, "cluster")
+	is := readCluster(path)
+	id := is.Things["machine"][0].ID
+	is.Away = id
+	writeCluster(path, is)
+	forker := forkerFor(directory)
+	if err := forker.Dismiss(t.Context(), id); err == nil {
+		t.Fatal("it was removed from a worker that does not answer")
+	}
+	dismissed := Dismissed(forker.Records)
+	if count, err := forker.Recover(t.Context(), dismissed); count != 0 || err == nil {
+		t.Errorf("%d were removed (%v)", count, err)
+	}
+	is = readCluster(path)
+	is.Away = ""
+	writeCluster(path, is)
+	if count, err := forker.Recover(t.Context(), dismissed); count != 1 || err != nil {
+		t.Errorf("%d were removed (%v) once the worker was back", count, err)
+	}
+	if got := count(readCluster(path)); !strings.HasPrefix(got, "2 machines, 2 disks") {
+		t.Errorf("left: %s", got)
+	}
+	if count, err := forker.Recover(t.Context(), dismissed); count != 0 || err != nil {
+		t.Errorf("%d were removed again (%v)", count, err)
 	}
 }

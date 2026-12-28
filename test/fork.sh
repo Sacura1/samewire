@@ -27,7 +27,8 @@ grows() { local before; before=$(last "$1"); for _ in $(seq 40); do sleep 0.25; 
 for each in app fapp idle fidle; do
   grows $each && ok "$each: its connection goes on ($(last $each) said)" || no "$each: its connection stopped" "$(in_machine $each tail -n 2 /talk)"
 done
-is "the connection was never made again: the server counted every message" "$(last fapp 1)" "$(in_machine fapp tail -n 1 /talk | tr -d '\r' | awk '{print $4}')" 
+said=$(in_machine fapp tail -n 1 /talk | tr -d '\r') # once: it grows meanwhile
+is "the connection was never made again: the server counted every message" "$(awk '{print $1}' <<< "$said")" "$(awk '{print $4}' <<< "$said")" 
 
 section "A fork that is killed half way"
 paused() { vx machine list --json | jq -e --arg r "^$run-(db|app|idle)$" '[.machines[] | select((.name | test($r)) and .phase == "paused")] | length > 0' >/dev/null; }

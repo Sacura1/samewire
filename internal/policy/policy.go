@@ -5,6 +5,7 @@
 package policy
 
 import (
+	"errors"
 	"fmt"
 	"net/netip"
 	"slices"
@@ -16,11 +17,13 @@ import (
 
 // The labels, on a network unless it says otherwise.
 const (
-	Switch = "samewire"         // on or off
-	Moving = "samewire.vips"    // the addresses that may move, comma-separated
-	Limit  = "samewire.limit"   // packets to everyone, a second and machine
-	ForkOf = "samewire.fork-of" // the network a fork was made of
-	Kept   = "samewire.kept"    // on a machine: the addresses it had where it was forked, as eth0=10.64.0.2
+	Switch    = "samewire"            // on or off
+	Moving    = "samewire.vips"       // the addresses that may move, comma-separated
+	Limit     = "samewire.limit"      // packets to everyone, a second and machine
+	ForkOf    = "samewire.fork-of"    // the network a fork was made of
+	Standbys  = "samewire.standby"    // the addresses with a standby, and which machines have them
+	StandbyOf = "samewire.standby-of" // on a machine Samewire made as one: of which address
+	Kept      = "samewire.kept"       // on a machine: the addresses it had where it was forked, as eth0=10.64.0.2
 )
 
 // Defaults for a network whose labels say nothing.
@@ -38,6 +41,7 @@ type Policy struct {
 	ForkOf    string
 	Moving    []netip.Prefix
 	Kept      map[netip.Addr]virtax.Address // each to the one machine that may have it
+	Standbys  []Standby
 	Rate      uint32
 	Broadcast virtax.Address // of the network's own range, or 0
 	Problems  []string
@@ -73,10 +77,93 @@ func Of(network virtax.Network, on bool) Policy {
 			p.Rate = rate
 		}
 	}
+	standbys, err := ParseStandbys(network.Labels[Standbys])
+	if err != nil {
+		p.Problems = append(p.Problems, fmt.Sprintf("label %s: %v", Standbys, err))
+	}
+	for _, is := range standbys {
+		if slices.ContainsFunc(p.Moving, func(block netip.Prefix) bool { return block.Contains(is.Address) }) {
+			p.Standbys = append(p.Standbys, is)
+		} else {
+			p.Problems = append(p.Problems, fmt.Sprintf("%s is to have a standby and is none of the addresses that may move", is.Address))
+		}
+	}
 	if span, err := netip.ParsePrefix(network.Range); err == nil && span.Addr().Is4() && span.Bits() < 31 {
 		p.Broadcast = virtax.AddressOf(last(span))
 	}
 	return p
+}
+
+// Standby is an address that is to have a standby. In its label it is
+//
+//	ADDRESS=ACTIVE                       one is to be made
+//	ADDRESS=ACTIVE/@WORKER/MADE          it is being made, on that worker
+//	ADDRESS=ACTIVE/STANDBY@WORKER/MADE   it is there
+type Standby struct {
+	Address netip.Addr
+	Active  netip.Addr // the machine that answers
+	Standby netip.Addr // the one that is ready to
+	Worker  netip.Addr // of the standby
+	Made    uint64     // when, in milliseconds: it tells one standby from the next
+}
+
+func (s Standby) String() string {
+	is := s.Address.String() + "=" + s.Active.String()
+	if s.Made == 0 {
+		return is
+	}
+	is += "/"
+	if s.Standby.IsValid() {
+		is += s.Standby.String()
+	}
+	return is + "@" + s.Worker.String() + "/" + strconv.FormatUint(s.Made, 36)
+}
+
+// ParseStandbys reads the label of the addresses that have a standby.
+func ParseStandbys(text string) ([]Standby, error) {
+	var all []Standby
+	four := func(text string) (netip.Addr, error) {
+		is, err := netip.ParseAddr(text)
+		if err != nil || !is.Is4() {
+			return netip.Addr{}, fmt.Errorf("%q is not an IPv4 address", text)
+		}
+		return is, nil
+	}
+	for _, part := range strings.Split(text, ",") {
+		if part = strings.TrimSpace(part); part == "" {
+			continue
+		}
+		var is Standby
+		address, rest, _ := strings.Cut(part, "=")
+		fields := strings.Split(rest, "/")
+		var failures [4]error
+		is.Address, failures[0] = four(address)
+		is.Active, failures[1] = four(fields[0])
+		if len(fields) == 3 {
+			standby, worker, _ := strings.Cut(fields[1], "@")
+			if standby != "" {
+				is.Standby, failures[2] = four(standby)
+			}
+			is.Worker, failures[3] = four(worker)
+			is.Made, _ = strconv.ParseUint(fields[2], 36, 64)
+		}
+		if err := errors.Join(failures[:]...); err != nil || (len(fields) != 1 && is.Made == 0) {
+			return all, fmt.Errorf("%q is not an address and its machines", part)
+		}
+		if !slices.ContainsFunc(all, func(other Standby) bool { return other.Address == is.Address }) {
+			all = append(all, is)
+		}
+	}
+	return all, nil
+}
+
+// StandbyText is the label's value.
+func StandbyText(all []Standby) string {
+	parts := make([]string, len(all))
+	for i, is := range all {
+		parts[i] = is.String()
+	}
+	return strings.Join(parts, ",")
 }
 
 // ParseKept reads the addresses a forked machine had, by the names of its devices.

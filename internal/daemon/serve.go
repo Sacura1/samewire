@@ -43,6 +43,7 @@ type NetworkStatus struct {
 	Workers  []string          `json:"otherWorkers"`
 	Holders  []HolderStatus    `json:"holders"`
 	Groups   []GroupStatus     `json:"groups"`
+	Standbys []StandbyStatus   `json:"standbys"`
 	Counters map[string]uint64 `json:"counters"`
 }
 
@@ -84,6 +85,7 @@ func (d *Daemon) networkStatus(number uint64, network policy.Policy) NetworkStat
 	is := NetworkStatus{
 		ID: network.ID, Name: network.Name, On: network.On, ForkOf: network.ForkOf, Limit: network.Rate,
 		Moving: []string{}, Workers: []string{}, Holders: []HolderStatus{}, Groups: []GroupStatus{}, Counters: map[string]uint64{},
+		Standbys: d.standbyStatus(network),
 	}
 	for _, block := range network.Moving {
 		is.Moving = append(is.Moving, policy.Short(block))
@@ -161,8 +163,19 @@ func (d *Daemon) serve(ctx context.Context) (func(), error) {
 			http.Error(w, err.Error(), http.StatusBadGateway)
 			return
 		}
-		// The next look puts it into the maps.
-		time.Sleep(2 * lookEvery)
+		// The next look puts it into the programs' maps. A daemon that has only
+		// just started loads them first, and one without a worker never looks.
+		looks := func() (uint64, bool) {
+			d.mutex.Lock()
+			defer d.mutex.Unlock()
+			return d.looks, d.idle
+		}
+		before, _ := looks()
+		for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(lookEvery / 10) {
+			if now, idle := looks(); now > before || idle {
+				return
+			}
+		}
 	})
 	mux.HandleFunc("GET /events", d.serveEvents)
 	if err := os.MkdirAll(filepath.Dir(d.settings.Socket), 0o755); err != nil {
@@ -244,6 +257,32 @@ func (d *Daemon) serveMetrics(w http.ResponseWriter, _ *http.Request) {
 	fmt.Fprintf(w, "# HELP samewire_held_addresses Moving addresses a machine holds.\n# TYPE samewire_held_addresses gauge\n")
 	for _, network := range is.Networks {
 		fmt.Fprintf(w, "samewire_held_addresses{network=%q,name=%q} %d\n", network.ID, network.Name, len(network.Holders))
+	}
+	fmt.Fprintf(w, "# HELP samewire_standby_ready Whether an address that is to have a standby has one.\n# TYPE samewire_standby_ready gauge\n")
+	for _, network := range is.Networks {
+		for _, standby := range network.Standbys {
+			ready := 0
+			if standby.State == "ready" {
+				ready = 1
+			}
+			fmt.Fprintf(w, "samewire_standby_ready{network=%q,name=%q,address=%q} %d\n", network.ID, network.Name, standby.Address, ready)
+		}
+	}
+	fmt.Fprintf(w, "# HELP samewire_standby_connections Connections the standby on this worker would carry on.\n# TYPE samewire_standby_connections gauge\n")
+	for _, network := range is.Networks {
+		for _, standby := range network.Standbys {
+			if standby.Connections != nil {
+				fmt.Fprintf(w, "samewire_standby_connections{network=%q,name=%q,address=%q} %d\n", network.ID, network.Name, standby.Address, *standby.Connections)
+			}
+		}
+	}
+	fmt.Fprintf(w, "# HELP samewire_standby_differing Connections on which the two machines have not said the same.\n# TYPE samewire_standby_differing gauge\n")
+	for _, network := range is.Networks {
+		for _, standby := range network.Standbys {
+			if standby.Differing != nil {
+				fmt.Fprintf(w, "samewire_standby_differing{network=%q,name=%q,address=%q} %d\n", network.ID, network.Name, standby.Address, *standby.Differing)
+			}
+		}
 	}
 	for _, counter := range engine.CounterNames {
 		fmt.Fprintf(w, "# TYPE samewire_%s_total counter\n", counter)

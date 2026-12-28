@@ -1,0 +1,786 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package daemon
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"net/netip"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/cilium/ebpf"
+
+	"github.com/Sacura1/samewire/internal/engine"
+	"github.com/Sacura1/samewire/internal/fork"
+	"github.com/Sacura1/samewire/internal/guest"
+	"github.com/Sacura1/samewire/internal/policy"
+	"github.com/Sacura1/samewire/internal/virtax"
+)
+
+// An address with a standby has two machines that both have it and are both
+// sent all that comes for it. The network's label says which they are, so that
+// every worker knows. The daemon beside the active machine makes the standby;
+// the one beside the standby, the keeper, looks after the pair and makes its
+// end known: whether the standby took over or was lost, the label names one
+// machine again, and another standby is made of that.
+const (
+	standbyGone   = 400 * time.Millisecond // how long virtax must not know a machine of a pair
+	standbyMaking = 5 * time.Minute        // more than this, and its maker has gone
+	standbyMeets  = 3 * time.Second        // for how long a new one is asked where it is in each connection
+	standbyAgain  = 3 * time.Second        // before the next is made, and twice that after each failure
+	standbyRarest = 2 * time.Minute
+	keeperSilent  = 1500 * time.Millisecond // so long, and it does not keep the pair any more
+	keeperLooks   = 5 * time.Second         // it has seen by then that the label has changed
+	dismissing    = 20 * time.Second        // for as long, and as often, one is tried to be removed
+
+	flowsEvery  = 20 * time.Second
+	apartEvery  = 5 * time.Second
+	flowsOver   = 2 * time.Minute // what has ended is kept this long
+	flowsSilent = 24 * time.Hour
+)
+
+type standbyState struct {
+	label   policy.Standby // as it was at the last look
+	busy    bool
+	missing time.Time // since when one of the two is
+	found   time.Time // when it was first seen in the making here
+	made    uint64
+	live    time.Time // since when the programs know both
+	told    uint64    // the pair whose takeover was told
+	failed  int
+	next    time.Time // not before this is another made
+	why     string    // there is none
+
+	looked time.Time // for connections on which the two differ
+	apart  map[engine.FlowKey]time.Time
+}
+
+func (d *Daemon) standbyOf(network uint64, address netip.Addr) *standbyState {
+	key := holding{network, virtax.AddressOf(address)}
+	if d.standbys[key] == nil {
+		d.standbys[key] = &standbyState{}
+	}
+	return d.standbys[key]
+}
+
+// keepPairs has the programs' pairs be those of the labels, and does what is to be done for each.
+func (d *Daemon) keepPairs(state *virtax.State, now time.Time) error {
+	if d.apiAt.IsZero() {
+		return nil
+	}
+	here := state.Config.Underlay
+	want := map[engine.MovingKey]bool{}
+	for number, network := range d.policies {
+		if !network.On {
+			continue
+		}
+		on := func(address netip.Addr) virtax.Net {
+			net := state.Nets[virtax.AddressOf(address)]
+			if net.Network != number {
+				return virtax.Net{}
+			}
+			return net
+		}
+		for _, label := range network.Standbys {
+			key := engine.MovingKey{Network: number, Address: uint32(virtax.AddressOf(label.Address))}
+			is := d.standbyOf(number, label.Address)
+			if was := is.label; was.Standby.IsValid() && label.Active == was.Standby && virtax.AddressOf(was.Worker) != here {
+				// The keeper's programs say so there, and here it is the label.
+				d.tell(Happening{Network: network.Name, Address: label.Address.String(), Kind: "took over",
+					Machine: was.Standby.String(), Before: was.Active.String()})
+			}
+			is.label = label
+			if label.Made == 0 {
+				d.wantStandby(network, label, is, key, on(label.Active), now)
+				continue
+			}
+			want[key] = true
+			pair, err := d.putPair(key, label, is, now)
+			if err != nil {
+				return err
+			}
+			for _, machine := range []virtax.Net{on(label.Active), on(label.Standby)} {
+				if machine.Kind == virtax.Here && label.Standby.IsValid() {
+					// Its answer is how the keeper's programs know that it lives.
+					_ = d.wire.send(machine.Place, whoHas(state.Config.Gateway, virtax.AddressOf(label.Address)))
+				}
+			}
+			if virtax.AddressOf(label.Worker) != here {
+				// The keeper is not heard, and the active machine is here: it goes on alone.
+				if pair.Lost != 0 && on(label.Active).Kind == virtax.Here && !is.busy && label.Standby.IsValid() {
+					is.busy = true
+					go d.endPair(network, label, is, false)
+				}
+				continue
+			}
+			if err := d.engine.Say(engine.SaysKeeper, number, key.Address, label.Made); err != nil {
+				return fmt.Errorf("telling the other workers that a standby is kept: %w", err)
+			}
+			if !label.Standby.IsValid() {
+				if now.Sub(is.found) > standbyMaking && !is.busy {
+					is.busy = true
+					go d.endPair(network, label, is, false)
+				}
+				continue
+			}
+			active, standby := on(label.Active), on(label.Standby)
+			if active.Kind != 0 && standby.Kind == virtax.Here {
+				is.missing = time.Time{}
+			} else if is.missing.IsZero() {
+				is.missing = now
+			}
+			if pair.Mode == engine.PairLive && !is.missing.IsZero() && now.Sub(is.missing) >= standbyGone {
+				// Virtax knows sooner than those who wait for an answer.
+				pair.Mode = engine.PairAlone
+				if active.Kind == 0 && standby.Kind == virtax.Here {
+					pair.Active = 1
+				}
+				if err := d.engine.Pairs.Update(key, pair, ebpf.UpdateExist); err != nil {
+					return fmt.Errorf("having a standby take over: %w", err)
+				}
+			}
+			if pair.Mode == engine.PairLive && now.Sub(is.live) < standbyMeets {
+				d.meet(state, key, pair, standby.Place)
+			}
+			if pair.Mode == engine.PairLive && !is.busy && d.isToRenew(is, pair, now) {
+				is.busy = true
+				go d.renewStandby(network, label, is)
+			}
+			if pair.Mode == engine.PairAlone && !is.busy {
+				is.busy = true
+				go d.endPair(network, label, is, pair.Active == 1)
+			}
+		}
+	}
+	var key engine.MovingKey
+	var pair engine.Pair
+	gone := map[engine.MovingKey]engine.Pair{}
+	for entries := d.engine.Pairs.Iterate(); entries.Next(&key, &pair); {
+		if !want[key] {
+			gone[key] = pair
+		}
+	}
+	return d.letGo(gone, here, now)
+}
+
+// letGo ends pairs that no label names any more, the keeper first. Were another
+// worker to do so before it, the keeper would not hear the active machine any
+// more, take it for dead, and have the standby take over.
+func (d *Daemon) letGo(gone map[engine.MovingKey]engine.Pair, here virtax.Address, now time.Time) error {
+	for made := range d.leaving {
+		if !slices.ContainsFunc(slices.Collect(maps.Values(gone)), func(is engine.Pair) bool { return is.Made == made }) {
+			delete(d.leaving, made)
+		}
+	}
+	for key, pair := range gone {
+		if virtax.Address(pair.Keeper) == here {
+			_ = d.engine.Pairs.Delete(key)
+			if err := d.engine.Say(engine.SaysEnded, key.Network, key.Address, pair.Made); err != nil {
+				return fmt.Errorf("telling the other workers that a pair has ended: %w", err)
+			}
+			continue
+		}
+		since, known := d.leaving[pair.Made]
+		if !known {
+			since = now
+			d.leaving[pair.Made] = now
+			if err := d.engine.Say(engine.SaysLook, 0, 0, 0); err != nil {
+				return fmt.Errorf("having the other workers look: %w", err)
+			}
+		}
+		clock := monotonic()
+		silent := time.Duration(clock - min(pair.Heard, clock)) // nothing at all once it has said that it is the end
+		if silent > keeperSilent || now.Sub(since) > keeperLooks {
+			_ = d.engine.Pairs.Delete(key)
+		}
+	}
+	return nil
+}
+
+// sayAway tells the other workers that this daemon ends, and perhaps starts
+// again: the programs it leaves behind go on, and the standbys here with them.
+func (d *Daemon) sayAway() {
+	d.mutex.Lock()
+	defer d.mutex.Unlock()
+	var key engine.MovingKey
+	var pair engine.Pair
+	for entries := d.engine.Pairs.Iterate(); entries.Next(&key, &pair); {
+		if virtax.Address(pair.Keeper) == d.state.Config.Underlay {
+			_ = d.engine.Say(engine.SaysAway, key.Network, key.Address, pair.Made)
+		}
+	}
+}
+
+// putPair has the programs know the pair of a label. What they have found out about it since stays.
+func (d *Daemon) putPair(key engine.MovingKey, label policy.Standby, is *standbyState, now time.Time) (engine.Pair, error) {
+	next := engine.Pair{
+		Machine: [2]uint32{uint32(virtax.AddressOf(label.Active))}, Mode: engine.PairReady,
+		Keeper: uint32(virtax.AddressOf(label.Worker)), Made: label.Made, Heard: monotonic(),
+		Spoke: [2]uint64{monotonic(), monotonic()},
+	}
+	if label.Standby.IsValid() {
+		next.Machine[1], next.Mode = uint32(virtax.AddressOf(label.Standby)), engine.PairLive
+	}
+	var have engine.Pair
+	if err := d.engine.Pairs.Lookup(key, &have); err == nil && have.Made == next.Made {
+		if have.Machine == next.Machine {
+			return have, nil
+		}
+		next.Heard, next.Spoke[0] = have.Heard, max(have.Spoke[0], next.Spoke[0])
+	}
+	if is.made != label.Made {
+		is.made, is.found, is.missing = label.Made, now, time.Time{}
+	}
+	if next.Mode == engine.PairLive {
+		is.live = now
+		if next.Keeper == uint32(d.state.Config.Underlay) {
+			d.forgetNumbers(next.Machine[1])
+		}
+	}
+	if err := d.engine.Pairs.Put(key, next); err != nil {
+		return next, fmt.Errorf("telling the programs of a standby: %w", err)
+	}
+	return next, nil
+}
+
+// forgetNumbers drops the numbers of connections kept for an address that a
+// machine has just been given. They are of one that had it before, and with
+// them the new one's would be taken for what they are not.
+func (d *Daemon) forgetNumbers(machine uint32) {
+	var of engine.FlowKey
+	var skew engine.Skew
+	var old []engine.FlowKey
+	for entries := d.engine.Skews.Iterate(); entries.Next(&of, &skew); {
+		if of.Machine == machine {
+			old = append(old, of)
+		}
+	}
+	for _, of := range old {
+		_ = d.engine.Skews.Delete(of)
+	}
+}
+
+// meet asks a standby that has just come how far it is in the connections it
+// was copied with. Until it is heard on one, the client waits.
+func (d *Daemon) meet(state *virtax.State, key engine.MovingKey, pair engine.Pair, tap uint32) {
+	var of engine.FlowKey
+	var flow engine.Flow
+	for entries := d.engine.Flows.Iterate(); entries.Next(&of, &flow); {
+		if of.Network == key.Network && of.Address == key.Address && flow.Made == pair.Made &&
+			flow.Is&(engine.FlowOpened|engine.FlowApart|engine.FlowOver) == 0 &&
+			flow.Side[0].Is&engine.SideKnown != 0 && flow.Side[1].Is&engine.SideKnown == 0 {
+			_ = d.wire.send(tap, whereAreYou(state.Config.Gateway, virtax.Address(pair.Machine[1]), of, flow.Side[1].Got))
+		}
+	}
+}
+
+// isToRenew reports whether a pair has connections that last and on which its
+// two machines differ, as when a service gives each a random number. Those have
+// no standby, but a new copy of the active machine has them all.
+func (d *Daemon) isToRenew(is *standbyState, pair engine.Pair, now time.Time) bool {
+	if d.settings.Renew <= 0 || now.Sub(is.looked) < apartEvery {
+		return false
+	}
+	is.looked = now
+	apart, renew := map[engine.FlowKey]time.Time{}, false
+	var of engine.FlowKey
+	var flow engine.Flow
+	for entries := d.engine.Flows.Iterate(); entries.Next(&of, &flow); {
+		if flow.Made != pair.Made || flow.Is&engine.FlowApart == 0 || hasEnded(flow) {
+			continue
+		}
+		since, was := is.apart[of]
+		if !was {
+			since = now
+		}
+		apart[of] = since
+		renew = renew || now.Sub(since) >= d.settings.Renew/2
+	}
+	is.apart = apart
+	return renew && now.Sub(is.live) >= d.settings.Renew
+}
+
+func hasEnded(flow engine.Flow) bool {
+	if flow.Is&engine.FlowApart != 0 && flow.Side[flow.Whose&1].Is&engine.SideEnds != 0 {
+		return true // the other one's end is not waited for, and may never come
+	}
+	return flow.Is&engine.FlowOver != 0 || (flow.Side[0].Is&engine.SideEnds != 0 && flow.Side[1].Is&engine.SideEnds != 0)
+}
+
+func (d *Daemon) renewStandby(network policy.Policy, label policy.Standby, is *standbyState) {
+	d.mutex.Lock()
+	is.told, is.apart = label.Made, nil
+	d.tell(Happening{Kind: "standby renewed", Network: d.name(network.Number), Address: label.Address.String(), Machine: label.Standby.String()})
+	d.mutex.Unlock()
+	d.endPair(network, label, is, false)
+	d.mutex.Lock()
+	is.next = time.Time{}
+	d.mutex.Unlock()
+}
+
+// wantStandby has one made of the machine that holds the address, when that runs here.
+func (d *Daemon) wantStandby(network policy.Policy, label policy.Standby, is *standbyState, key engine.MovingKey, active virtax.Net, now time.Time) {
+	var holder engine.Holder
+	err := d.engine.Holders.Lookup(key, &holder)
+	held := err == nil && holder.Machine != 0
+	if active.Kind == 0 && held {
+		// The label's machine is gone, and another has the address by its own doing.
+		if net := d.state.Nets[virtax.Address(holder.Machine)]; net.Network == key.Network && net.Kind == virtax.Here && !is.busy && now.After(is.next) {
+			is.busy = true
+			next := policy.Standby{Address: label.Address, Active: virtax.Address(holder.Machine).Addr()}
+			go func() {
+				err := d.setStandby(network, label, &next)
+				d.freeStandby(is, err)
+			}()
+		}
+		return
+	}
+	if active.Kind != virtax.Here || is.busy || now.Before(is.next) {
+		return
+	}
+	if !held || holder.Machine != uint32(virtax.AddressOf(label.Active)) {
+		is.why = fmt.Sprintf("%s does not answer for %s", label.Active, label.Address)
+		return
+	}
+	is.busy = true
+	go func() {
+		err := d.makeStandby(network, label)
+		d.freeStandby(is, err)
+	}()
+}
+
+func (d *Daemon) freeStandby(is *standbyState, err error) {
+	d.mutex.Lock()
+	defer d.mutex.Unlock()
+	is.busy = false
+	if err == nil {
+		is.failed, is.why = 0, ""
+		return
+	}
+	is.next = time.Now().Add(min(standbyAgain<<min(is.failed, 6), standbyRarest))
+	is.failed++
+	is.why = err.Error()
+	d.log.Warn("no standby yet", "why", err, "try", is.failed)
+}
+
+var errStandbyChanged = errors.New("the label of the standby was changed meanwhile")
+
+// setStandby puts `next`, or nothing, in place of an address's entry in the
+// label, if that still is what it was, and has every worker look.
+func (d *Daemon) setStandby(network policy.Policy, before policy.Standby, next *policy.Standby) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	d.labelling.Lock()
+	defer d.labelling.Unlock()
+	var err error
+	for range 4 {
+		err = d.settings.API.Label(ctx, network.ID, func(now virtax.Network) (map[string]string, error) {
+			all, err := policy.ParseStandbys(now.Labels[policy.Standbys])
+			if err != nil {
+				return nil, err
+			}
+			at := slices.IndexFunc(all, func(is policy.Standby) bool { return is.Address == before.Address })
+			if at >= 0 && next != nil && all[at] == *next {
+				return nil, nil // set by the try before, over which another wrote and was itself written over
+			}
+			if at < 0 || all[at] != before {
+				return nil, errStandbyChanged
+			}
+			if next == nil {
+				all = slices.Delete(all, at, at+1)
+			} else {
+				all[at] = *next
+			}
+			return map[string]string{policy.Standbys: policy.StandbyText(all)}, nil
+		})
+		if !errors.Is(err, virtax.ErrCrossed) {
+			break
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if err := d.readPolicies(ctx); err != nil {
+		return err
+	}
+	d.mutex.Lock()
+	defer d.mutex.Unlock()
+	if d.engine == nil {
+		return errors.New("virtax's worker has gone")
+	}
+	return d.engine.Say(engine.SaysLook, 0, 0, 0)
+}
+
+func (d *Daemon) forker() fork.Forker {
+	return fork.Forker{
+		API: d.settings.API, Refresh: d.readPolicies, Records: d.settings.Records,
+		Holding: func(context.Context) (map[string][]netip.Addr, error) { return nil, nil },
+		Say:     func(format string, args ...any) { d.log.Info(fmt.Sprintf(format, args...)) },
+	}
+}
+
+func (d *Daemon) makeStandby(network policy.Policy, label policy.Standby) error {
+	ctx, cancel := context.WithTimeout(context.Background(), standbyMaking-30*time.Second)
+	defer cancel()
+	of, device, err := d.machineAt(ctx, virtax.AddressOf(label.Active))
+	if err != nil {
+		return err
+	}
+	if of.Shape.Kind != "oci" {
+		return guest.ErrOwnSystem
+	}
+	workers, err := d.settings.API.Workers(ctx)
+	if err != nil {
+		return err
+	}
+	own := func(is virtax.Node) bool { return is.Name == of.Worker }
+	at := slices.IndexFunc(workers, own)
+	if at < 0 {
+		return fmt.Errorf("its worker %s takes no machines now", of.Worker)
+	}
+	architecture := workers[at].Has.Architecture
+	workers = slices.DeleteFunc(workers, func(is virtax.Node) bool { return is.Has.Architecture != architecture })
+	// Another worker than the machine's own, and there the one with the most room.
+	slices.SortStableFunc(workers, func(a, b virtax.Node) int {
+		if own(a) != own(b) {
+			if own(a) {
+				return 1
+			}
+			return -1
+		}
+		return int(int64(b.Memory-b.Given)/(1<<20) - int64(a.Memory-a.Given)/(1<<20))
+	})
+	var failures []error
+	for _, worker := range workers {
+		err := d.makeStandbyOn(ctx, network, label, of, device, worker)
+		if err == nil || errors.Is(err, errStandbyChanged) || ctx.Err() != nil {
+			return err
+		}
+		failures = append(failures, fmt.Errorf("on %s: %w", worker.Name, err))
+	}
+	return errors.Join(failures...)
+}
+
+func (d *Daemon) makeStandbyOn(ctx context.Context, network policy.Policy, label policy.Standby, of virtax.Machine, device string, worker virtax.Node) error {
+	keeper, err := netip.ParseAddr(worker.At)
+	if err != nil {
+		return fmt.Errorf("its address is %q", worker.At)
+	}
+	now := label
+	set := func(next policy.Standby) error {
+		if err := d.setStandby(network, now, &next); err != nil {
+			return err
+		}
+		now = next
+		return nil
+	}
+	key := engine.MovingKey{Network: network.Number, Address: uint32(virtax.AddressOf(label.Address))}
+	copied, still, err := d.forker().MakeTwin(ctx, fork.Twin{
+		Of: of, Device: device, Address: label.Address, On: worker.Name,
+		Before: func(ctx context.Context) error {
+			next := label
+			next.Worker, next.Made = keeper, uint64(time.Now().UnixMilli())
+			if err := set(next); err != nil {
+				return err
+			}
+			// From here on the client is told that something has arrived only
+			// when the copy that is made next has it too. The keeper must know.
+			return d.keeperKnows(ctx, key, next)
+		},
+		After: func(_ context.Context, copied virtax.Machine) error {
+			next := now
+			for _, is := range copied.Shape.Devices {
+				if is.Name == device {
+					next.Standby, _ = netip.ParseAddr(is.Address)
+				}
+			}
+			if !next.Standby.IsValid() {
+				return fmt.Errorf("%s has no address", copied.Name)
+			}
+			return set(next)
+		},
+	})
+	if err != nil {
+		if now.Made != 0 {
+			if back := d.setStandby(network, now, &label); back != nil && !errors.Is(back, errStandbyChanged) {
+				err = errors.Join(err, back)
+			}
+		}
+		return err
+	}
+	d.log.Info("made a standby", "machine", copied.Name, "of", of.Name, "worker", worker.Name, "heldStill", still)
+	d.mutex.Lock()
+	defer d.mutex.Unlock()
+	d.tell(Happening{Kind: "ready", Network: d.name(network.Number), Address: label.Address.String(), Machine: now.Standby.String(), Before: label.Active.String()})
+	return nil
+}
+
+// keeperKnows waits until the standby's worker follows the label.
+func (d *Daemon) keeperKnows(ctx context.Context, key engine.MovingKey, label policy.Standby) error {
+	put := uint64(0)
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline) && ctx.Err() == nil; time.Sleep(50 * time.Millisecond) {
+		d.mutex.Lock()
+		if d.engine == nil {
+			d.mutex.Unlock()
+			return errors.New("virtax's worker has gone")
+		}
+		var pair engine.Pair
+		err := d.engine.Pairs.Lookup(key, &pair)
+		same := d.state.Config.Underlay == virtax.AddressOf(label.Worker)
+		d.mutex.Unlock()
+		if err != nil || pair.Made != label.Made {
+			continue
+		}
+		if put == 0 {
+			put = pair.Heard
+		}
+		if same || pair.Heard != put {
+			return nil
+		}
+	}
+	return errors.New("samewire on that worker does not answer: does it run there, and does its UDP port 14790 reach this one?")
+}
+
+// endPair has the label name one machine again, and tells of it.
+func (d *Daemon) endPair(network policy.Policy, label policy.Standby, is *standbyState, tookOver bool) {
+	next := policy.Standby{Address: label.Address, Active: label.Active}
+	if tookOver {
+		next.Active = label.Standby
+	}
+	key := engine.MovingKey{Network: network.Number, Address: uint32(virtax.AddressOf(label.Address))}
+	d.mutex.Lock()
+	if is.told != label.Made && label.Standby.IsValid() {
+		is.told = label.Made
+		if tookOver {
+			d.tell(Happening{Kind: "took over", Network: d.name(network.Number), Address: label.Address.String(), Machine: label.Standby.String(), Before: label.Active.String()})
+		} else {
+			d.tell(Happening{Kind: "standby lost", Network: d.name(network.Number), Address: label.Address.String(), Machine: label.Standby.String()})
+		}
+	}
+	if tookOver && d.engine != nil {
+		clock := monotonic()
+		_ = d.engine.Holders.Put(key, engine.Holder{Machine: key32(label.Standby), Since: clock, Seen: clock})
+	}
+	d.mutex.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	var err error
+	if tookOver {
+		// It says itself, to every worker, that the address is its.
+		var machine virtax.Machine
+		var device string
+		if machine, device, err = d.machineAt(ctx, virtax.AddressOf(label.Standby)); err == nil {
+			err = guest.Give(ctx, d.settings.API, machine, map[string][]netip.Addr{device: {label.Address}})
+		}
+		if err != nil {
+			// They ask it themselves within seconds.
+			d.log.Warn("the machine that took over could not be made to say so", "machine", label.Standby, "why", err)
+		}
+	}
+	if err = d.setStandby(network, label, &next); err == nil && !tookOver && label.Standby.IsValid() {
+		err = d.dismiss(ctx, label)
+	}
+	if errors.Is(err, errStandbyChanged) {
+		err = nil
+	}
+	d.mutex.Lock()
+	defer d.mutex.Unlock()
+	is.busy = false
+	// Not at once: what ended this one may still go on.
+	is.next = time.Now().Add(standbyAgain)
+	if err != nil {
+		d.log.Warn("a pair's end could not be made known", "address", label.Address, "why", err)
+	}
+}
+
+// dismiss removes a standby. When its worker has failed that takes until the
+// worker is back, and the next standby is not to wait for it.
+func (d *Daemon) dismiss(ctx context.Context, label policy.Standby) error {
+	id, err := d.forker().FindTwin(ctx, label.Address, label.Standby)
+	if err != nil || id == "" {
+		return err
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ctx, cancel := context.WithTimeout(context.Background(), dismissing)
+		defer cancel()
+		if err := d.forker().Dismiss(ctx, id); err != nil {
+			d.log.Warn("a standby that is not needed any more could not be removed yet", "machine", id, "why", err)
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(standbyAgain):
+	}
+	return nil
+}
+
+// dismissAll goes on with those that could not be removed.
+func (d *Daemon) dismissAll(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(dismissing):
+		}
+		trying, cancel := context.WithTimeout(ctx, dismissing)
+		count, err := d.forker().Recover(trying, fork.Dismissed(d.settings.Records))
+		cancel()
+		if ctx.Err() != nil {
+			return
+		}
+		if count > 0 {
+			d.log.Info("removed standbys that were not needed any more", "count", count)
+		}
+		d.trouble("dismissed standbys", err)
+	}
+}
+
+func key32(address netip.Addr) uint32 { return uint32(virtax.AddressOf(address)) }
+
+// forgetFlows drops what is known of connections that are over.
+func (d *Daemon) forgetFlows(state *virtax.State, now time.Time) {
+	if now.Sub(d.flowsAt) < flowsEvery {
+		return
+	}
+	d.flowsAt = now
+	clock := monotonic()
+	since := func(seen uint64) time.Duration { return time.Duration(clock - min(seen, clock)) }
+	made := map[uint64]bool{}
+	var key engine.MovingKey
+	var pair engine.Pair
+	for entries := d.engine.Pairs.Iterate(); entries.Next(&key, &pair); {
+		made[pair.Made] = true
+	}
+	var of engine.FlowKey
+	var flow engine.Flow
+	var flows, skews []engine.FlowKey
+	for entries := d.engine.Flows.Iterate(); entries.Next(&of, &flow); {
+		ended := hasEnded(flow)
+		if silent := since(flow.Seen); !made[flow.Made] || silent > flowsSilent || (ended && silent > flowsOver) {
+			flows = append(flows, of)
+		}
+	}
+	for _, of := range flows {
+		if d.engine.Flows.Lookup(of, &flow) == nil && made[flow.Made] {
+			// Its machines' numbers end with it. Those of a pair that has ended stay.
+			for _, side := range d.pairMachines(flow.Made) {
+				with := of
+				with.Machine = side
+				_ = d.engine.Skews.Delete(with)
+			}
+		}
+		_ = d.engine.Flows.Delete(of)
+	}
+	var skew engine.Skew
+	for entries := d.engine.Skews.Iterate(); entries.Next(&of, &skew); {
+		silent := since(skew.Seen)
+		if silent > flowsSilent || (skew.Is&engine.SkewOver != 0 && silent > flowsOver) ||
+			(silent > flowsOver && state.Nets[virtax.Address(of.Machine)].Kind != virtax.Here) {
+			skews = append(skews, of)
+		}
+	}
+	for _, of := range skews {
+		_ = d.engine.Skews.Delete(of)
+	}
+}
+
+func (d *Daemon) pairMachines(made uint64) []uint32 {
+	var key engine.MovingKey
+	var pair engine.Pair
+	for entries := d.engine.Pairs.Iterate(); entries.Next(&key, &pair); {
+		if pair.Made == made {
+			return pair.Machine[:]
+		}
+	}
+	return nil
+}
+
+// StandbyStatus is an address that is to have a standby.
+type StandbyStatus struct {
+	Address string `json:"address"`
+	Active  string `json:"active"`
+	Standby string `json:"standby,omitempty"`
+	Worker  string `json:"worker,omitempty"` // of the standby
+	State   string `json:"state"`            // wanted, making, ready, or taking over
+	Why     string `json:"why,omitempty"`    // there is none yet
+	// Connections are known on the standby's worker alone.
+	Connections *int `json:"connections,omitempty"`
+	Differing   *int `json:"differing,omitempty"`
+}
+
+func (d *Daemon) standbyStatus(network policy.Policy) []StandbyStatus {
+	all := []StandbyStatus{}
+	for _, label := range network.Standbys {
+		is := StandbyStatus{Address: label.Address.String(), Active: label.Active.String(), State: "wanted"}
+		if state := d.standbys[holding{network.Number, virtax.AddressOf(label.Address)}]; state != nil && label.Made == 0 {
+			is.Why = strings.ReplaceAll(state.why, "\n", "; ")
+		}
+		if label.Made != 0 {
+			is.State, is.Worker = "making", label.Worker.String()
+		}
+		if label.Standby.IsValid() {
+			is.State, is.Standby = "ready", label.Standby.String()
+		}
+		var pair engine.Pair
+		key := engine.MovingKey{Network: network.Number, Address: uint32(virtax.AddressOf(label.Address))}
+		if d.engine == nil || !label.Standby.IsValid() || d.engine.Pairs.Lookup(key, &pair) != nil {
+			all = append(all, is)
+			continue
+		}
+		if pair.Mode == engine.PairAlone || pair.Lost != 0 {
+			is.State = "ending"
+			if pair.Active == 1 {
+				is.State = "taking over"
+			}
+		}
+		if virtax.AddressOf(label.Worker) == d.state.Config.Underlay {
+			open, differing := 0, 0
+			var of engine.FlowKey
+			var flow engine.Flow
+			for entries := d.engine.Flows.Iterate(); entries.Next(&of, &flow); {
+				if flow.Made != pair.Made || hasEnded(flow) {
+					continue
+				}
+				if flow.Is&engine.FlowApart != 0 {
+					differing++
+				} else if flow.Side[0].Is&flow.Side[1].Is&engine.SideKnown != 0 {
+					open++
+				}
+			}
+			is.Connections, is.Differing = &open, &differing
+			is.Worker = "this one"
+		}
+		all = append(all, is)
+	}
+	return all
+}
+
+// standbyEvent is what the programs say of a pair.
+func (d *Daemon) standbyEvent(e event) {
+	is := d.standbys[holding{e.network, e.address}]
+	happening := Happening{Network: d.name(e.network), Address: e.address.String(), Machine: e.machine.String()}
+	switch e.kind {
+	case engine.TookOver:
+		happening.Kind, happening.Before = "took over", e.before.String()
+	case engine.StandbyLost:
+		happening.Kind = "standby lost"
+	case engine.Apart:
+		happening.Kind = "differs"
+		d.tell(happening)
+		return
+	}
+	if is != nil {
+		if is.told == is.made {
+			return
+		}
+		is.told = is.made
+	}
+	d.tell(happening)
+}

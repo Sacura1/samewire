@@ -46,6 +46,40 @@ What a hibernated machine held is kept in the daemon's memory. If all daemons ar
 
 Copies go through `samewire0`, a VXLAN device, on UDP port 14790. A worker takes only what comes from the address of a worker virtax knows, and finds the network by the sending machine's hardware address. As with virtax's own tunnel, the network between the workers is trusted: let nobody else send to that port.
 
+## Standbys
+
+`samewire standby` writes a wish into a label of the network. The daemon beside the machine that holds the address carries it out: it captures the machine as a fork does, starts the copy, on another worker when there is one with room, and has the two run side by side. The machine is held still for 0.1 to 0.6 seconds, once.
+
+From then on all packets of the address pass the standby's worker, the **keeper**:
+
+```
+            ┌────────── to both ──────────▶ active ──┐
+client ──▶ keeper                                    ├─▶ keeper ── the active one's bytes ──▶ client
+            └─────────────────────────────▶ standby ─┘             (the standby's are compared)
+```
+
+It is the standby's worker, and not the active machine's, so that the connections' records are where they are needed when the active machine's worker is lost.
+
+- **What the client hears.** While both live, only what the active machine says, as soon as it says it. What the standby says is compared with it and dropped.
+- **What is acknowledged.** Data from the client is acknowledged once both machines have it. What only one has, the client still keeps and sends again: this is what makes a takeover lose nothing.
+- **Numbers.** Each kernel picks its own sequence numbers and timestamps for a new connection. The program learns the difference and translates, selective acknowledgements too, for as long as the connection lasts.
+- **When the active one is dead.** Its worker says that the machine is gone, or data for it stays unanswered while the standby answers the same data: after 0.3 seconds and two tries when nothing at all is heard from it, after 4 seconds when it does answer other things. The program decides in the kernel, tells the other workers, and the standby has the address.
+- **When the two differ.** Two copies of a program can answer differently, as when they are asked for the time. Such a connection stays with the active machine and has no standby; all others keep theirs. Once a minute, if there are such connections, a new standby is made from the active machine, which has them again. `SAMEWIRE_RENEW` in `/etc/samewire/samewire.env` changes the minute, or turns it `off`.
+- **When the standby dies**, or the keeper, the active machine goes on alone and a new standby is made. The same happens after a takeover. A copy that cannot be removed because its worker is down is written down, and removed when the worker is back.
+- **When a lost worker returns**, what it still runs finds that the address has moved on, and is not heard.
+
+### What a standby is not for
+
+- **What the machine does by itself, it does twice.** Both copies run their timers and make their own connections to others. A service that sends mail, charges cards or writes to a database elsewhere would do so from both. A database, a cache, a web server or a proxy for its own files is what this is for. An egress rule of the machine holds for the standby too.
+- **It is no protection against the service's own faults.** What crashes one copy with a request crashes the other with the same request.
+- **A new TLS connection is covered only from the next renewal on**, within a minute or so. Each machine picks its own random keys for it, so the two differ on it until a new standby is made with the connection in its memory. The same goes for whatever else begins with something random.
+- **It shares the random state of its original at the moment it is made**, as every machine started from a point does.
+- **It covers connections to the moving address**, over TCP. Connections to the machine's own address, and those it makes itself, end with the machine.
+- **There is a gap of some seconds** after a takeover, and of about two at each renewal, until the next standby is ready. A death in the gap is an ordinary death.
+- **If the workers lose each other** and both live, each side goes on with its own machine until they meet again.
+- It needs a second machine's memory and processors, and a machine that runs an image and not a system of its own. There is one standby for an address.
+- Loss on the way to one of the two is made good by the client sending again, so a network that loses many packets slows such connections more than others. Now and then such loss makes a machine that lives look dead, and the standby takes over for nothing.
+
 ## Forks
 
 `samewire fork` uses virtax's own commands:

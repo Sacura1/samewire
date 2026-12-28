@@ -19,7 +19,12 @@ test: guest
 	$(GO) vet ./...
 	$(GO) test ./...
 
+# The packet programs with real TCP, between network namespaces: needs root.
+engine-test:
+	CGO_ENABLED=0 $(GO) test -c -o engine.test ./internal/engine
+	cd internal/engine && sudo ../../engine.test -test.v -test.parallel 8
+
 clean:
 	rm -f samewire internal/guest/guest-x86-64 internal/guest/guest-arm64
 
-.PHONY: build guest generate test clean
+.PHONY: build guest generate test clean engine-test

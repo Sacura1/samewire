@@ -185,8 +185,11 @@ func each[K comparable, V any](m *ebpf.Map, into map[K]V) error {
 // Address is an IPv4 address as it lies in a packet.
 type Address uint32
 
-// AddressOf is the address `at` as it lies in a packet.
+// AddressOf is the address `at` as it lies in a packet, and 0 for none.
 func AddressOf(at netip.Addr) Address {
+	if !at.Is4() {
+		return 0
+	}
 	four := at.As4()
 	return Address(uint32(four[0]) | uint32(four[1])<<8 | uint32(four[2])<<16 | uint32(four[3])<<24)
 }
