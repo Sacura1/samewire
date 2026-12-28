@@ -1211,7 +1211,10 @@ static __noinline int to_pair(struct __sk_buff *skb, __u64 network, __u32 addres
         if (is->flags & TCP_RST)
             flow->is |= FLOW_OVER;
         if (mode == PAIR_LIVE && !(flow->is & FLOW_APART)) {
-            what |= opens || (skew && s->is & SIDE_KNOWN) ? TO_STANDBY : ASK_STANDBY;
+            if (opens || (skew && s->is & SIDE_KNOWN))
+                what |= TO_STANDBY;
+            else if (a->is & SIDE_KNOWN || flow->is & FLOW_OPENED)
+                what |= ASK_STANDBY; /* before that `decide` does, once the active one is heard */
             ask = s->got;
             if (again) {
                 /* It is sent again because one of them has not confirmed it. */
@@ -1295,6 +1298,7 @@ static __noinline int to_pair(struct __sk_buff *skb, __u64 network, __u32 addres
 #define NO_END 32    /* not yet that it has ended */
 #define SAY_OPEN 64
 #define NOW_APART 128
+#define MEET 256     /* the standby is asked how far it is */
 #define TO_SAY 1000
 #define LIMIT_SACK 0x10000 /* to what the other one has too */
 
@@ -1533,6 +1537,14 @@ __noinline int decide(void) {
         if (!known && !(flow->is & FLOW_OPENED) && mine == active && !(other->is & SIDE_KNOWN) &&
             (!(flow->is & FLOW_CLIENT) || SEQ_AFTER(other->got, is->ack)))
             other->got = is->ack; /* as far as a copy of it has all */
+        /* What the standby says is of use only from here on, for its numbers are
+         * those of the active one. It is asked once: to a second question within
+         * half a second Linux says nothing. */
+        if (!known && mine == active && mode == PAIR_LIVE && !(flow->is & (FLOW_OPENED | FLOW_APART | FLOW_OVER)) &&
+            !(other->is & SIDE_KNOWN)) {
+            what |= MEET;
+            room->saying.other_got = other->got;
+        }
         if (!known && mine != active)
             flow->told = is->seq;
         if (!known || SEQ_AFTER(is->ack, me->got)) {
@@ -1780,10 +1792,30 @@ static __noinline int say_pair(struct __sk_buff *skb) {
     return TC_ACT_SHOT;
 }
 
+/* A byte it has long had makes the standby say how far it is. */
+static __noinline int meet(struct __sk_buff *skb) {
+    struct room *room = the_room();
+    if (!room || !(room->saying.what & MEET))
+        return 0;
+    struct pair *pair = pair_of(room->saying.network, room->saying.address);
+    if (!pair)
+        return 0;
+    struct segment *is = &room->segment;
+    room->bare = (struct bare){
+        .from = room->saying.client, .to = room->saying.address, .from_port = is->key.client_port, .to_port = is->key.port,
+        .seq = room->saying.other_got - 1, .ack = is->seq, .window = is->window, .flags = TCP_ACK,
+    };
+    if (!make_bare(skb, 0))
+        send_clone(skb, room->saying.network, pair->machine[!(pair->active & 1)], 0);
+    return 0;
+}
+
 static __always_inline int by_pair(struct __sk_buff *skb, __u64 network, __u32 address, __u32 machine, __u32 given) {
     if (from_pair(skb, network, address, machine, given) != TO_SAY || decide() != TO_SAY)
         return TC_ACT_SHOT;
-    return say_pair(skb);
+    say_pair(skb);
+    meet(skb);
+    return TC_ACT_SHOT;
 }
 
 /* ---- after a pair ---- */

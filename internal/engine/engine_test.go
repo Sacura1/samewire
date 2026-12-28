@@ -1125,6 +1125,66 @@ func TestOpensAsThePairBegins(t *testing.T) {
 	}
 }
 
+// The client says one thing after a standby has come, and waits. The standby's
+// worker may hear the standby first, and can use what it says only once it has
+// heard the active one too: were it not asked then, the client would hear of
+// nothing before it says the same once more, which may be many seconds later.
+func TestStandbyIsMet(t *testing.T) {
+	w, c, p, s := setup(t, 2, 0, 0, 1)
+	go serve(p.listen(t, ":80"), nil)
+	go serve(s.listen(t, ":80"), nil)
+	is := w.dialAsk(c)
+	w.must(is.ask(100, 100))
+	time.Sleep(200 * time.Millisecond)
+	var of FlowKey
+	var flow Flow
+	if !s.on.engine.Flows.Iterate().Next(&of, &flow) {
+		t.Fatal("no connection")
+	}
+	// As in a new pair, in which neither has been heard yet.
+	w.must(s.on.engine.Flows.Delete(of))
+	own := of
+	own.Machine = uint32(s.address)
+	w.must(s.on.engine.Skews.Delete(own))
+	// The client says a byte again that both have: each answers how far it is.
+	from, to, theirs, gateway := c.address.Bytes(), address(theVIP).Bytes(), c.address.Hardware(), address(theGateway).Hardware()
+	frame := append(append(gateway[:], theirs[:]...), 0x08, 0x00, 0x45, 0, 0, 40, 0, 0, 0x40, 0, 64, 6, 0, 0)
+	frame = append(append(frame, from[:]...), to[:]...)
+	frame = binary.NativeEndian.AppendUint16(frame, of.ClientPort)
+	frame = binary.NativeEndian.AppendUint16(frame, of.Port)
+	frame = binary.BigEndian.AppendUint32(frame, flow.ClientSent-1)
+	frame = binary.BigEndian.AppendUint32(frame, flow.ClientGot)
+	frame = append(frame, 5<<4, 0x10, 0xff, 0xff, 0, 0, 0, 0)
+	sum := func(bytes []byte, all uint32) uint16 {
+		for i := 0; i < len(bytes); i += 2 {
+			all += uint32(binary.BigEndian.Uint16(bytes[i:]))
+		}
+		for all>>16 != 0 {
+			all = all&0xffff + all>>16
+		}
+		return ^uint16(all)
+	}
+	binary.BigEndian.PutUint16(frame[24:], sum(frame[14:34], 0))
+	binary.BigEndian.PutUint16(frame[50:], sum(frame[26:], unix.IPPROTO_TCP+20))
+	w.must(in(c.space, func() error {
+		device, err := net.InterfaceByName("eth0")
+		if err != nil {
+			return err
+		}
+		socket, err := unix.Socket(unix.AF_PACKET, unix.SOCK_RAW|unix.SOCK_CLOEXEC, 0)
+		if err != nil {
+			return err
+		}
+		defer unix.Close(socket)
+		return unix.Sendto(socket, frame, 0, &unix.SockaddrLinklayer{Ifindex: device.Index, Halen: 6})
+	}))
+	time.Sleep(200 * time.Millisecond)
+	w.must(s.on.engine.Flows.Lookup(of, &flow))
+	if flow.Side[0].Is&1 == 0 || flow.Side[1].Is&1 == 0 {
+		t.Errorf("known after one question: the active one %v, the standby %v", flow.Side[0].Is&1 != 0, flow.Side[1].Is&1 != 0)
+	}
+}
+
 // asks has neither side of the pair go on alone before that is settled.
 func (w *world) asks() {
 	for _, each := range w.workers {
