@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Package engine loads Samewire's packet programs beside virtax's and keeps
+// their maps. All of it is pinned: the programs go on while the daemon is
+// restarted or upgraded.
+package engine
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+
+	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/link"
+	"github.com/cilium/ebpf/rlimit"
+	"github.com/vishvananda/netlink"
+
+	"github.com/Sacura1/samewire/internal/virtax"
+)
+
+const (
+	// Pins is where Samewire keeps its maps and links.
+	Pins = "/sys/fs/bpf/samewire"
+	// Tunnel is the device that carries packets to the other workers.
+	Tunnel = "samewire0"
+	// Port is the UDP port of the tunnel.
+	Port = 14790
+
+	MostTaps    = 512
+	MostWorkers = 64
+	tunnelMTU   = 1450
+)
+
+// The types of the maps, as the program has them.
+type (
+	Lan       = bpfLan
+	AllowKey  = bpfAllowKey
+	Allowed   = bpfAllowed
+	MovingKey = bpfMovingKey
+	Holder    = bpfHolder
+	GroupKey  = bpfGroupKey
+	PortState = bpfPort
+	Counts    = bpfCounts
+	Event     = bpfEvent
+)
+
+// What an event tells.
+const (
+	Claimed = 1
+	Refused = 2
+	IGMP    = 3
+)
+
+// The counters, in the program's order.
+var CounterNames = []string{"broadcast", "multicast", "copies", "to_workers", "from_workers",
+	"limited", "moving", "claims", "refused", "unheld"}
+
+// Engine is the loaded programs and their maps.
+type Engine struct {
+	*bpfObjects
+	pins string
+}
+
+// Load loads the programs beside the virtax maps given.
+func Load(theirs *virtax.Maps, pins string) (*Engine, error) {
+	if err := rlimit.RemoveMemlock(); err != nil {
+		return nil, fmt.Errorf("lifting the memory limit: %w", err)
+	}
+	if err := os.MkdirAll(filepath.Join(pins, "links"), 0o700); err != nil {
+		return nil, err
+	}
+	spec, err := loadBpf()
+	if err != nil {
+		return nil, err
+	}
+	replaced := map[string]*ebpf.Map{
+		"virtax_taps": theirs.Taps, "virtax_nets": theirs.Nets,
+		"virtax_under": theirs.Under, "virtax_config": theirs.Config,
+	}
+	for name, m := range replaced {
+		spec.Maps[name].Type = m.Type()
+		spec.Maps[name].MaxEntries = m.MaxEntries()
+		spec.Maps[name].Flags = m.Flags()
+	}
+	for name, m := range spec.Maps {
+		if _, is := replaced[name]; !is && name != "events" && name[0] != '.' {
+			m.Pinning = ebpf.PinByName
+		}
+	}
+	options := &ebpf.CollectionOptions{
+		Maps:            ebpf.MapOptions{PinPath: pins},
+		MapReplacements: replaced,
+	}
+	objects := new(bpfObjects)
+	err = spec.LoadAndAssign(objects, options)
+	if errors.Is(err, ebpf.ErrMapIncompatible) {
+		// Another release's maps: this one starts with its own.
+		if err := unpinMaps(pins); err != nil {
+			return nil, err
+		}
+		err = spec.LoadAndAssign(objects, options)
+	}
+	if err != nil {
+		var refused *ebpf.VerifierError
+		if errors.As(err, &refused) {
+			return nil, fmt.Errorf("the kernel refuses the packet programs: %+v", refused)
+		}
+		return nil, fmt.Errorf("loading the packet programs: %w", err)
+	}
+	return &Engine{bpfObjects: objects, pins: pins}, nil
+}
+
+func unpinMaps(pins string) error {
+	entries, err := os.ReadDir(pins)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			if err := os.Remove(filepath.Join(pins, entry.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// MakeTunnel makes the device to the other workers, and has what comes from them seen.
+func (e *Engine) MakeTunnel() (uint32, error) {
+	device, err := netlink.LinkByName(Tunnel)
+	if err == nil {
+		if is, ok := device.(*netlink.Vxlan); !ok || !is.FlowBased || is.Port != Port {
+			if err := netlink.LinkDel(device); err != nil {
+				return 0, fmt.Errorf("removing an old %s: %w", Tunnel, err)
+			}
+			device = nil
+		}
+	} else {
+		device = nil
+	}
+	if device == nil {
+		attributes := netlink.NewLinkAttrs()
+		attributes.Name = Tunnel
+		attributes.MTU = tunnelMTU
+		if err := netlink.LinkAdd(&netlink.Vxlan{LinkAttrs: attributes, FlowBased: true, Learning: false, Port: Port}); err != nil {
+			return 0, fmt.Errorf("making %s: %w", Tunnel, err)
+		}
+		if device, err = netlink.LinkByName(Tunnel); err != nil {
+			return 0, err
+		}
+	}
+	// It carries no addresses of the host's own.
+	_ = os.WriteFile("/proc/sys/net/ipv6/conf/"+Tunnel+"/disable_ipv6", []byte("1"), 0o644)
+	if err := netlink.LinkSetUp(device); err != nil {
+		return 0, fmt.Errorf("bringing %s up: %w", Tunnel, err)
+	}
+	index := uint32(device.Attrs().Index)
+	if err := e.attach(index, e.AtTunnel, "tunnel"); err != nil {
+		return 0, err
+	}
+	return index, e.Settings.Put(uint32(0), bpfEngineSettings{Tunnel: index})
+}
+
+// AttachTap has what the machine at the tap sends seen by Samewire first.
+func (e *Engine) AttachTap(tap uint32) error {
+	return e.attach(tap, e.AtTap, strconv.FormatUint(uint64(tap), 10))
+}
+
+// DetachTap lets go of a tap that is gone.
+func (e *Engine) DetachTap(tap uint32) {
+	_ = os.Remove(filepath.Join(e.pins, "links", strconv.FormatUint(uint64(tap), 10)))
+}
+
+func (e *Engine) attach(index uint32, program *ebpf.Program, name string) error {
+	pin := filepath.Join(e.pins, "links", name)
+	if have, err := link.LoadPinnedLink(pin, nil); err == nil {
+		defer have.Close()
+		if info, err := have.Info(); err == nil && info.TCX() != nil && info.TCX().Ifindex == index {
+			if err := have.Update(program); err == nil && first(index, program) {
+				return nil
+			}
+		}
+		if err := os.Remove(pin); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		_ = have.Close()
+	}
+	made, err := link.AttachTCX(link.TCXOptions{
+		Interface: int(index), Program: program, Attach: ebpf.AttachTCXIngress, Anchor: link.Head(),
+	})
+	if err != nil {
+		return fmt.Errorf("attaching to device %d: %w", index, err)
+	}
+	defer made.Close()
+	if err := made.Pin(pin); err != nil {
+		return fmt.Errorf("pinning the program at device %d: %w", index, err)
+	}
+	return nil
+}
+
+func first(index uint32, program *ebpf.Program) bool {
+	info, err := program.Info()
+	if err != nil {
+		return false
+	}
+	own, ok := info.ID()
+	if !ok {
+		return false
+	}
+	query, err := link.QueryPrograms(link.QueryOptions{Target: int(index), Attach: ebpf.AttachTCXIngress})
+	return err == nil && len(query.Programs) > 0 && query.Programs[0].ID == own
+}
+
+// First reports whether Samewire is the first to see what comes from the tap.
+func (e *Engine) First(tap uint32) bool { return first(tap, e.AtTap) }
+
+// Attached are the taps with a pinned program.
+func (e *Engine) Attached() []uint32 {
+	entries, _ := os.ReadDir(filepath.Join(e.pins, "links"))
+	var taps []uint32
+	for _, entry := range entries {
+		if tap, err := strconv.ParseUint(entry.Name(), 10, 32); err == nil {
+			taps = append(taps, uint32(tap))
+		}
+	}
+	return taps
+}
+
+// Remove takes all of Samewire out of the kernel: virtax is as it was.
+func Remove(pins string) error {
+	if err := os.RemoveAll(filepath.Join(pins, "links")); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(pins); err != nil {
+		return err
+	}
+	if device, err := netlink.LinkByName(Tunnel); err == nil {
+		return netlink.LinkDel(device)
+	}
+	return nil
+}
