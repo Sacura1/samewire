@@ -43,8 +43,10 @@ for i in $(seq "$kills"); do
   has_moved() { read -r _ active _ < <(now); [ "$active" = "$next" ]; }
   if until_ok 15 has_moved; then
     sleep 4
+    # A client asks again after ever longer pauses, so one that just missed the takeover may take some seconds more.
+    all_go_on() { stuck=$(in_machine c1 cat /waits | tr -d '\r' | awk -v now="$(clock)" '$1 > now - 1 && $2 > 3 && $3 == "port" { print $4 }' | sort -u | tr '\n' ' '); [ -z "$stuck" ]; }
+    until_ok 25 all_go_on || true
     waited=$(in_machine c1 cat /waits | tr -d '\r' | awk -v from="$began" '$1 > from && $2 > most { most = $2 } END { printf "%.2f", most }')
-    stuck=$(in_machine c1 cat /waits | tr -d '\r' | awk -v now="$(clock)" '$1 > now - 1 && $2 > 3 && $3 == "port" { print $4 }' | sort -u | tr '\n' ' ')
     if [ -n "$stuck" ]; then no "kill $i: $dead died, $next has the address, and connections still wait: $stuck"; [ -z "${WHEN_STUCK:-}" ] || . "$WHEN_STUCK"; break; fi
     ok "kill $i: $dead died, $next went on; longest wait $waited s"; echo "$waited" >> "$state/waited"
   else no "kill $i: $next did not take over from $dead" "$(now)"; break; fi

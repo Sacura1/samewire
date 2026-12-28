@@ -1178,8 +1178,11 @@ func TestStandbyIsMet(t *testing.T) {
 		defer unix.Close(socket)
 		return unix.Sendto(socket, frame, 0, &unix.SockaddrLinklayer{Ifindex: device.Index, Halen: 6})
 	}))
-	time.Sleep(200 * time.Millisecond)
-	w.must(s.on.engine.Flows.Lookup(of, &flow))
+	flow = Flow{}
+	for end := time.Now().Add(3 * time.Second); time.Now().Before(end) && flow.Side[0].Is&flow.Side[1].Is&1 == 0; {
+		time.Sleep(20 * time.Millisecond)
+		_ = s.on.engine.Flows.Lookup(of, &flow)
+	}
 	if flow.Side[0].Is&1 == 0 || flow.Side[1].Is&1 == 0 {
 		t.Errorf("known after one question: the active one %v, the standby %v", flow.Side[0].Is&1 != 0, flow.Side[1].Is&1 != 0)
 	}
