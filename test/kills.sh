@@ -1,9 +1,10 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0
 # Kills whatever machine has the address, KILLS times in a row, while the same
-# eleven connections are at work all along: every answer on one is a digest of
-# all that was ever said on it, so nothing can be lost, doubled or changed
-# unseen. With THERE, the name of another worker, the client runs on that.
+# fifteen connections are at work all along, LATER of them (4) opened once there
+# is a standby. Every answer on one is a digest of all that was ever said on it,
+# so nothing can be lost, doubled or changed unseen. With THERE, the name of
+# another worker, the client runs on that; THERE_SSH is how ssh reaches it.
 . "$(dirname "$0")/lib.sh"
 trap finish EXIT
 S="sudo samewire"
@@ -23,13 +24,20 @@ now() { $S standby list "$(net a)" --json | jq -r ".[0] | .state + \" \" + .acti
 is_ready() { read -r how active standby < <(now); [ "$how" = ready ]; }
 clock() { in_machine c1 python3 -c 'import time; print(time.time())' | tr -d '\r'; } # the waits are timed by this one, and another server's may differ
 holder() { vx machine list --json | jq -r --arg at "$1" --arg run "$run-" '.machines[] | select((.name | startswith($run)) and any(.shape.devices[]; .address == $at)) | .id'; }
+# How many connections differ just now, and so have no standby until the next is
+# there. Only the worker that keeps the pair says it: while one is made, nobody.
+apart() { { $S standby list "$(net a)" --json; [ -z "${THERE_SSH:-}" ] || ssh -n "$THERE_SSH" sudo samewire standby list "$(net a)" --json; } | jq -rs 'map(.[0].differing | values) | max'; }
+is_covered() { [ "$(apart)" = 0 ] && is_ready; }
 $S standby "$(net a)" $vip || no "no standby"
+until_ok 90 is_ready || no "no standby is ready" "$(now)"
+ask later ${LATER:-4} $lasts 1000 1000 &
+sleep 2
 
 section "$kills kills, with virtax $(vx version | cut -d' ' -f2 | tr -d ,) and $(sudo samewire doctor | grep -o 'version .*')"
 for i in $(seq "$kills"); do
   until_ok 90 is_ready || { no "kill $i: no standby is ready" "$(now)"; break; }
   sleep $((RANDOM % 3)).$((RANDOM % 10))
-  is_ready || { until_ok 90 is_ready || break; }
+  is_covered || { uncovered=$((${uncovered:-0} + 1)); until_ok 90 is_covered || { no "kill $i: not every connection has a standby" "$(now)"; break; }; }
   dead=$active; next=$standby; machine=$(holder "$dead"); began=$(clock)
   vx machine stop "$machine" --force >/dev/null 2>&1
   has_moved() { read -r _ active _ < <(now); [ "$active" = "$next" ]; }
@@ -43,11 +51,12 @@ for i in $(seq "$kills"); do
   (vx machine remove "$machine" --disks all >/dev/null 2>&1) &
 done
 
-section "The connections, all open since before the first standby"
+section "The connections, all open since before the first kill"
 in_machine c1 touch /stop; wait
-for each in small upload download; do grep -q "^[1-9][0-9]* answers, 0 broken" "$state/$each" && ok "$each: $(head -n 1 "$state/$each")" || no "$each" "$(cat "$state/$each")"; done
+for each in small later upload download; do grep -q "^[1-9][0-9]* answers, 0 broken" "$state/$each" && ok "$each: $(head -n 1 "$state/$each")" || no "$each" "$(cat "$state/$each")"; done
 in_machine c1 grep -q ENDED /talk && no "the talk ended" "$(in_machine c1 tail -n 2 /talk)" || ok "one that says a number ten times a second: $(in_machine c1 tail -n 1 /talk | tr -d '\r')"
 in_machine c1 cat /talk | tr -d '\r' > "$state/talk"
 awk '$1 != NR || $3 != $1 || $4 != $1 || NF != 4' "$state/talk" > "$state/wrong"
 [ -s "$state/wrong" ] && no "not every number had its own answer" "$(head -n 5 "$state/wrong")" || ok "and each of its $(wc -l < "$state/talk") numbers had its own answer"
 sort -n "$state/waited" | awk '{ all[NR] = $1 } END { printf "\n%d kills: median wait %.2f s, 95th percentile %.2f s, longest %.2f s\n", NR, all[int((NR + 1) / 2)], all[int(NR * 0.95 + 0.5)], all[NR] }'
+echo "${uncovered:-0} times a kill waited until every connection had a standby again"
