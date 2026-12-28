@@ -6,7 +6,7 @@ A virtax network carries traffic from one machine to another machine, and nothin
 
 - **Broadcast and multicast** between the machines of a network, on one worker or across many. mDNS, VRRP, ROS 2 discovery and the like work as they are shipped.
 - **Addresses that move.** Allow an address on a network, and whichever machine announces it has it. keepalived fails over as it does on hardware. A machine keeps its addresses when virtax moves it to another worker or wakes it.
-- **Hot standbys.** `samewire standby NETWORK ADDRESS` keeps a second running copy of the machine that holds an address. When the machine dies, or its whole server does, the copy goes on with the same open TCP connections. Clients see a pause of one to three seconds: no reset, no reconnecting, no lost bytes. PostgreSQL sessions, Redis and TLS downloads carry on, with nothing changed in the client or in the service.
+- **Hot standbys.** `samewire standby NETWORK ADDRESS` keeps a second running copy of the machine that holds an address. When the machine dies, or its whole server does, the copy goes on with the same open TCP connections. Clients see a pause of a second or two, and of four at the most in the tests: no reset, no reconnecting, no lost bytes. PostgreSQL sessions, Redis and TLS downloads carry on, with nothing changed in the client or in the service.
 - **Live network forks.** `samewire fork NETWORK` copies every running machine of a network, with memory and disks, at one instant, onto a network of its own. In the copy each machine is still reached at its old address, so TCP connections between the machines carry on, in the original and in the copy.
 
 Nothing is installed in your machines, and virtax is not patched.
@@ -31,14 +31,24 @@ What the tests do to it, on real virtax, while clients check every byte they get
 | - | - |
 | The machine is killed, with 27 connections open, some sending or receiving without end | none broken, longest wait 1.6 s |
 | Its successor is killed too, some 20 seconds later | none broken, longest wait 3.2 s |
-| Whichever machine has the address is killed 50 times in a row, with the same 11 connections at work all along | none broken; median wait 0.9 s on one server and 1.5 s on two, longest 2.9 s |
+| Whichever machine has the address is killed 50 times in a row, with the same 11 connections at work all along | none broken; median wait 1.5 s on one server and 0.9 s on two, longest 3.9 s |
 | It is killed in the middle of a PostgreSQL session with a temporary table, 300 Redis `INCR`s and a 48 MB download over TLS | the same session goes on, every `INCR` counted once, the file is intact |
-| A new TLS connection is opened and the machine killed, 8 times, while all those before stay open | none broken; a new one is covered at once, or after some 7 s if the service gives each copy other keys |
-| The server it runs on freezes, and comes back 28 seconds later | 350,485 answers, none broken, longest wait 3.2 s |
-| It is moved live to another server and back, and Samewire is killed on both | none broken |
+| A new TLS connection is opened and the machine killed, 8 times, while all those before stay open | none broken; a new one is covered at once; if the service gives each copy other keys, after some 7 s, and later ones in quick succession after up to 43 s |
+| The server it runs on freezes, and comes back 28 seconds later | 382,951 answers with the freeze on either side, none broken, longest wait 4.0 s |
+| It is moved live to another server and back | none broken, longest wait 0.4 s |
+| Samewire itself is killed or restarted on either server | none broken, longest wait 0.2 s, and the standby stays |
 | The two servers are cut off from each other, and both live, with virtax's control on a third | one of the two machines goes on after 0.9 to 1.7 s, and never both |
 
 These are [test/standby.sh](test/standby.sh), [test/kills.sh](test/kills.sh), [test/databases.sh](test/databases.sh), [test/tls.sh](test/tls.sh), [test/upkeep.sh](test/upkeep.sh) and [test/split.sh](test/split.sh), and [results](results) has what they said. The frozen server was done by hand, as it takes a server to freeze.
+
+What a standby costs in speed, measured by [test/speed.sh](test/speed.sh) on servers of 4 processors, the median of three turns:
+
+| | Up | Down | 100 bytes there and back |
+| - | - | - | - |
+| One server, no standby | 11.9 Gbit/s | 15.4 Gbit/s | 127 µs |
+| One server, with a standby | 7.6 Gbit/s | 8.6 Gbit/s | 156 µs |
+| Two servers, no standby | 1.8 Gbit/s | 1.8 Gbit/s | 533 µs |
+| Two servers, with a standby | 1.5 Gbit/s | 1.9 Gbit/s | 542 µs |
 
 A standby is a second machine that runs everything the first one runs, so read [what it is not for](docs/how-it-works.md#what-a-standby-is-not-for) before you give one to a service that itself calls out to others.
 

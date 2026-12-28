@@ -1,6 +1,6 @@
 
 A standby is made while the machine works
-  ok    10.200.0.4 is ready to take 192.168.90.10 over from 10.200.0.2, after 1.1 s
+  ok    10.200.0.4 is ready to take 192.168.90.10 over from 10.200.0.3, after 1.3 s
   ok    it is told as ready
           standby for 192.168.90.10  10.200.0.4 on this one, with 8 connections
   ok    no connection differs
@@ -8,20 +8,20 @@ A standby is made while the machine works
 Its machine dies in the middle of it
   ok    the standby took over
   ok    and has a standby itself
-  ok    20 connections made after the standby: 31079 answers, 0 broken, longest wait 1.50, 75 Mbit/s
+  ok    20 connections made after the standby: 29357 answers, 0 broken, longest wait 1.48, 71 Mbit/s
 
 And that one dies too
   ok    while the first connections are at work
   ok    the second standby took over
-  ok    3 connections from before the first standby: 18228 answers, 0 broken, longest wait 1.22, 0 Mbit/s
-  ok    2 that send without end: 39840 answers, 0 broken, longest wait 0.84, 850 Mbit/s
-  ok    2 that are sent to without end: 47148 answers, 0 broken, longest wait 0.80, 1007 Mbit/s
-  ok    one that was never opened again: 683 sw851174-srv 683 683
+  ok    3 connections from before the first standby: 18295 answers, 0 broken, longest wait 1.30, 0 Mbit/s
+  ok    2 that send without end: 40350 answers, 0 broken, longest wait 0.90, 861 Mbit/s
+  ok    2 that are sent to without end: 48193 answers, 0 broken, longest wait 0.89, 1029 Mbit/s
+  ok    one that was never opened again: 684 sw985878-srv 684 684
 
 It is removed
 192.168.90.10 has no standby any more; 10.200.0.5 goes on
   ok    removed
   ok    with its machine
-  ok    the address answers: 540 answers, 0 broken, longest wait 0.01, 11 Mbit/s
+  ok    the address answers: 549 answers, 0 broken, longest wait 0.01, 11 Mbit/s
 
 15 passed, 0 failed

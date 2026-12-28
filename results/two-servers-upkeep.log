@@ -1,44 +1,44 @@
-  ok    10.200.0.5 is ready to take 192.168.90.30 over from 10.200.0.4, after 1.5 s
+  ok    10.200.0.5 is ready to take 192.168.90.30 over from 10.200.0.3, after 1.9 s
 
 The daemon beside the standby
-  ok    killed, from here: 22328 answers, 0 broken, longest wait 1.58, 268 Mbit/s
-  ok    killed, from there: 15711 answers, 0 broken, longest wait 1.70, 189 Mbit/s
+  ok    killed, from here: 15462 answers, 0 broken, longest wait 0.05, 186 Mbit/s
+  ok    killed, from there: 18458 answers, 0 broken, longest wait 0.05, 222 Mbit/s
   ok    the pair is as it was
-  ok    started again, from here: 18197 answers, 0 broken, longest wait 0.06, 219 Mbit/s
-  ok    started again, from there: 22092 answers, 0 broken, longest wait 0.08, 266 Mbit/s
+  ok    started again, from here: 14770 answers, 0 broken, longest wait 0.03, 178 Mbit/s
+  ok    started again, from there: 17806 answers, 0 broken, longest wait 0.03, 214 Mbit/s
   ok    the pair is as it was
 
 The daemon beside the active machine
-  ok    killed, from here: 16874 answers, 0 broken, longest wait 0.04, 203 Mbit/s
-  ok    killed, from there: 22045 answers, 0 broken, longest wait 0.05, 265 Mbit/s
+  ok    killed, from here: 13692 answers, 0 broken, longest wait 0.04, 165 Mbit/s
+  ok    killed, from there: 17134 answers, 0 broken, longest wait 0.04, 206 Mbit/s
   ok    the pair is as it was
-  ok    started again, from here: 16458 answers, 0 broken, longest wait 0.07, 198 Mbit/s
-  ok    started again, from there: 20821 answers, 0 broken, longest wait 0.09, 250 Mbit/s
+  ok    started again, from here: 19413 answers, 0 broken, longest wait 0.05, 233 Mbit/s
+  ok    started again, from there: 25597 answers, 0 broken, longest wait 0.11, 308 Mbit/s
   ok    the pair is as it was
 
 The active machine is moved, live, to the other worker, and back
-  ok    moved there, from here: 31307 answers, 0 broken, longest wait 0.46, 376 Mbit/s
-  ok    moved there, from there: 39251 answers, 0 broken, longest wait 0.46, 472 Mbit/s
+  ok    moved there, from here: 26775 answers, 0 broken, longest wait 0.34, 322 Mbit/s
+  ok    moved there, from there: 36968 answers, 0 broken, longest wait 0.33, 444 Mbit/s
   ok    it runs there
-  ok    moved back, from here: 20632 answers, 0 broken, longest wait 0.47, 248 Mbit/s
-  ok    moved back, from there: 28137 answers, 0 broken, longest wait 0.47, 338 Mbit/s
+  ok    moved back, from here: 19173 answers, 0 broken, longest wait 0.26, 231 Mbit/s
+  ok    moved back, from there: 26264 answers, 0 broken, longest wait 0.27, 316 Mbit/s
   ok    it has a standby
 
 The standby is moved
-  ok    moved, from here: 17849 answers, 0 broken, longest wait 1.09, 215 Mbit/s
-  ok    moved, from there: 20739 answers, 0 broken, longest wait 1.59, 249 Mbit/s
+  ok    moved, from here: 13494 answers, 0 broken, longest wait 1.30, 162 Mbit/s
+  ok    moved, from there: 16730 answers, 0 broken, longest wait 1.33, 201 Mbit/s
   ok    there is a standby
 
 After all that, the machine dies
-  ok    dead, from here: 24832 answers, 0 broken, longest wait 1.61, 299 Mbit/s
-  ok    dead, from there: 29036 answers, 0 broken, longest wait 1.12, 349 Mbit/s
+  ok    dead, from here: 21985 answers, 0 broken, longest wait 1.35, 264 Mbit/s
+  ok    dead, from there: 24435 answers, 0 broken, longest wait 1.52, 294 Mbit/s
   ok    the standby took over
 
 The one that took over is moved, live
-  ok    moved, from here: 43003 answers, 0 broken, longest wait 0.48, 517 Mbit/s
-  ok    moved, from there: 33054 answers, 0 broken, longest wait 0.47, 397 Mbit/s
+  ok    moved, from here: 24487 answers, 0 broken, longest wait 1.09, 294 Mbit/s
+  ok    moved, from there: 21513 answers, 0 broken, longest wait 1.08, 259 Mbit/s
   ok    it runs there
-  ok    c1: one connection all along: 1193 sw217562-srv-standby-2 1193 1193
-  ok    c2: one connection all along: 1173 sw217562-srv-standby-2 1173 1173
+  ok    c1: one connection all along: 1183 sw323800-srv-standby-2 1183 1183
+  ok    c2: one connection all along: 1185 sw323800-srv-standby-2 1185 1185
 
 30 passed, 0 failed

@@ -1,11 +1,11 @@
 
 Fork a network whose machines talk to each other
-captured 3 machines at one instant, held still for 221ms
-  3 machines in 1.48 s, the original held still for 221 ms
+captured 3 machines at one instant, held still for 177ms
+  3 machines in 1.45 s, the original held still for 177 ms
   ok    every machine is in it
-  ok    app: its connection goes on (32 said)
-  ok    fapp: its connection goes on (30 said)
-  ok    idle: its connection goes on (45 said)
+  ok    app: its connection goes on (34 said)
+  ok    fapp: its connection goes on (33 said)
+  ok    idle: its connection goes on (51 said)
   ok    fidle: its connection goes on (43 said)
   ok    the connection was never made again: the server counted every message
 
