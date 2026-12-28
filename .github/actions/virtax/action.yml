@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: Apache-2.0
+name: A virtax cluster
+description: Makes this runner a virtax cluster of one server, and installs vx.
+inputs:
+  version:
+    description: The virtax release.
+    default: "0.1.24"
+runs:
+  using: composite
+  steps:
+    - name: Install virtax ${{ inputs.version }}
+      shell: bash
+      env:
+        VIRTAX_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        uname -r; nproc; free -g | sed -n 2p; test -c /dev/kvm
+        read -r address card < <(ip -j route get 1.1.1.1 | jq -r '.[0] | "\(.prefsrc) \(.dev)"')
+        mkdir -p ~/.ssh ~/cluster; chmod 700 ~/.ssh; cd ~/cluster
+        sudo systemctl start ssh
+        ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/id_ed25519
+        cat ~/.ssh/id_ed25519.pub >> ~/.ssh/authorized_keys; chmod 600 ~/.ssh/authorized_keys
+        ssh-keyscan "$address" >> ~/.ssh/known_hosts 2>/dev/null
+        cat > cluster.toml <<END
+        release = { url = "https://storage.googleapis.com/virtax-releases", version = "$VIRTAX_VERSION" }
+        control = [{ name = "ctl-0" }]
+
+        [cluster]
+        ssh = "$USER@$address"
+        at = "$address"
+        name_servers = ["1.1.1.1", "8.8.8.8"]
+        ranges = [
+          { name = "ports", use = "ports", blocks = ["$address/32"], only = [{ from = 30000, to = 32767 }] },
+          { name = "hosts", use = "hosts", blocks = ["$address/32"] },
+        ]
+        worker = { outside = "$card" }
+
+        [[worker]]
+        name = "worker-0"
+        storage = { pools = { local = { file = "/var/lib/virtax/pool.img", size = "30GiB" } } }
+
+        [[ingress]]
+        name = "ingress-0"
+        addresses = ["$address"]
+        END
+        curl -fsSL --retry 5 https://storage.googleapis.com/virtax-releases/install-virtax-install.sh | sh
+        curl -fsSL --retry 5 https://storage.googleapis.com/virtax-releases/install-vx.sh | sh
+        ./virtax-install up cluster.toml
+        # Docker drops what it does not know that is to be forwarded.
+        for way in -s -d; do sudo iptables -I DOCKER-USER $way 10.64.0.0/10 -j ACCEPT; done
+        key=$(cat .virtax-state/api-key); echo "::add-mask::$key"
+        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        printf 'VIRTAX_API=%s\nVIRTAX_API_KEY=%s\n' "$address" "$key" >> "$GITHUB_ENV"
+        echo "$key" > api-key
+        VIRTAX_API=$address VIRTAX_API_KEY=$key ~/.local/bin/vx node list
