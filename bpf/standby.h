@@ -1471,7 +1471,10 @@ __noinline int decide(void) {
     } else if (opens) {
         int again = me->is & SIDE_OPENS && me->sent == is->end;
         me->is |= SIDE_OPENS;
-        me->start = is->seq;
+        /* The answer to a SYN from before the pair may pass only now. The copy
+         * has this connection too, and `start` is what `from_pair` has set. */
+        if (flow->is & FLOW_OPENED)
+            me->start = is->seq;
         me->sent = is->end;
         me->got = is->ack;
         me->stamp = is->stamp;

@@ -1077,6 +1077,54 @@ func TestLeftoverNumbers(t *testing.T) {
 	}
 }
 
+// The answer to a SYN from before the pair passes when there is one. The standby
+// is a copy with this connection in it, and numbers as the active machine does.
+func TestOpensAsThePairBegins(t *testing.T) {
+	w, c, p, s := setup(t, 2, 0, 0, 1)
+	for _, each := range w.workers {
+		w.must(each.engine.Pairs.Delete(pairKey))
+	}
+	go serve(p.listen(t, ":80"), nil)
+	is := w.dialAsk(c)
+	w.pair(p, s, PairReady)
+	from, to := is.connection.RemoteAddr().(*net.TCPAddr), is.connection.LocalAddr().(*net.TCPAddr)
+	own, gateway := p.address.Hardware(), address(theGateway).Hardware()
+	frame := append(append(gateway[:], own[:]...), 0x08, 0x00, 0x45, 0, 0, 40, 0, 0, 0x40, 0, 64, 6, 0, 0)
+	frame = append(append(frame, from.IP.To4()...), to.IP.To4()...)
+	frame = binary.BigEndian.AppendUint16(frame, uint16(from.Port))
+	frame = binary.BigEndian.AppendUint16(frame, uint16(to.Port))
+	frame = append(frame, 1, 2, 3, 4, 5, 6, 7, 8, 5<<4, 0x12, 0xff, 0xff, 0, 0, 0, 0) // a SYN and an ACK
+	w.must(in(p.space, func() error {
+		device, err := net.InterfaceByName("eth0")
+		if err != nil {
+			return err
+		}
+		socket, err := unix.Socket(unix.AF_PACKET, unix.SOCK_RAW|unix.SOCK_CLOEXEC, 0)
+		if err != nil {
+			return err
+		}
+		defer unix.Close(socket)
+		return unix.Sendto(socket, frame, 0, &unix.SockaddrLinklayer{Ifindex: device.Index, Halen: 6})
+	}))
+	time.Sleep(100 * time.Millisecond)
+	w.must(is.ask(100, 5000))
+	var of FlowKey
+	var flow Flow
+	heard := false
+	for entries := s.on.engine.Flows.Iterate(); entries.Next(&of, &flow); {
+		if of.ClientPort != uint16(to.Port)>>8|uint16(to.Port)<<8 {
+			continue
+		}
+		heard = flow.Side[0].Is&2 != 0
+		if flow.Side[0].Start != 0 {
+			t.Errorf("the standby would be taken to number from %d on, not from 0", flow.Side[0].Start)
+		}
+	}
+	if !heard {
+		t.Error("the answer to the SYN has not passed")
+	}
+}
+
 // asks has neither side of the pair go on alone before that is settled.
 func (w *world) asks() {
 	for _, each := range w.workers {
@@ -1124,8 +1172,19 @@ func TestKeepersDaemonDies(t *testing.T) {
 	go serve(p.listen(t, ":80"), nil)
 	go serve(s.listen(t, ":80"), nil)
 	is := w.dialAsk(c)
+	stop := make(chan struct{})
+	t.Cleanup(func() { close(stop) })
+	go func() { // the other worker's daemon lives, and asks all along
+		for {
+			select {
+			case <-stop:
+				return
+			case <-time.After(150 * time.Millisecond):
+				_ = in(p.on.space, func() error { return p.on.engine.Say(SaysAsk, theNetwork, pairKey.Address, 5) })
+			}
+		}
+	}()
 	for range 20 {
-		w.must(in(p.on.space, func() error { return p.on.engine.Say(SaysAsk, theNetwork, pairKey.Address, 5) }))
 		time.Sleep(150 * time.Millisecond)
 		w.must(is.ask(2000, 9000))
 		if silent := time.Duration(monotonic() - w.pairNow(p.on).Heard); silent > 500*time.Millisecond {
