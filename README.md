@@ -30,7 +30,7 @@ What the tests do to it, on real virtax, while clients check every byte they get
 | What happens | What the clients see |
 | - | - |
 | The machine is killed, with 27 connections open, some sending or receiving without end | none broken, longest wait 1.6 s |
-| Its successor is killed too, half a minute later | none broken, longest wait 3.2 s |
+| Its successor is killed too, some 20 seconds later | none broken, longest wait 3.2 s |
 | It is killed in the middle of a PostgreSQL session with a temporary table, 300 Redis `INCR`s and a 48 MB download over TLS | the same session goes on, every `INCR` counted once, the file is intact |
 | The server it runs on freezes, and comes back 30 seconds later | 364,768 answers, none broken, longest wait 3.2 s |
 | It is moved live to another server and back, and Samewire is killed on both | none broken |
