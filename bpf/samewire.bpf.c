@@ -749,7 +749,9 @@ int at_tunnel(struct __sk_buff *skb) {
     if ((void *)(ip + 1) > end)
         return TC_ACT_SHOT;
     if (eth->h_proto == bpf_htons(ETH_P_SAMEWIRE)) {
-        from_daemon(skb, remote);
+        struct virtax_config *is = config();
+        if (from_daemon(skb, remote) && is && !name_worker(skb, remote, is->underlay))
+            return bpf_redirect(skb->ifindex, 0);
         return TC_ACT_SHOT;
     }
     __u8 marked = eth->h_dest[0] == 2 ? eth->h_dest[1] : 0;

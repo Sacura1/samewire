@@ -75,7 +75,8 @@ struct pair {
     __u32 wants;    /* at the keeper: it would */
 };
 
-/* The keeper's daemon says five times a second that it is there. */
+/* The keeper's daemon says five times a second that it is there, and its
+ * programs do when they are asked. */
 #define KEEPER_SILENT (3 * NSEC / 2)
 /* And the active machine's says so as long as it hears that. */
 #define OTHER_SILENT (250 * 1000000ULL)
@@ -1854,6 +1855,8 @@ static __noinline int for_the_holder(struct __sk_buff *skb, __u64 network, __u32
 #define SAYS_NUMBERS 5        /* a machine has moved, and these are its numbers in one connection */
 #define SAYS_ENDED 4          /* it keeps the pair no more: the others are to let go of it too */
 #define SAYS_AWAY 3           /* the keeper's daemon starts again, and says nothing meanwhile */
+#define SAYS_ASK 7            /* is the pair still kept? */
+#define SAYS_STANDS 8         /* the answer, by the program itself: its daemon may be starting again */
 #define AWAY_FOR (8 * NSEC)
 
 struct message {
@@ -1896,6 +1899,7 @@ static __noinline int from_mover(struct __sk_buff *skb) {
     return 0;
 }
 
+/* 1 when the message has been made an answer, to be sent back. */
 static __noinline int from_daemon(struct __sk_buff *skb, __u32 worker) {
     struct message message;
     if (bpf_skb_load_bytes(skb, 0, &message, sizeof(message)))
@@ -1907,17 +1911,26 @@ static __noinline int from_daemon(struct __sk_buff *skb, __u32 worker) {
     if (message.says == SAYS_NUMBERS)
         return from_mover(skb);
     struct pair *pair = pair_of(message.network, message.address);
-    if (message.says == SAYS_HERE) {
+    if (message.says == SAYS_ASK || message.says == SAYS_HERE) {
         struct virtax_config *is = config();
-        if (pair && is && pair->keeper == is->underlay && pair->made == message.made) {
-            pair->heard = bpf_ktime_get_ns();
-            pair->wants = 0;
+        if (!pair || !is || pair->keeper != is->underlay || pair->made != message.made)
+            return 0;
+        if (message.says == SAYS_ASK) {
+            __u16 answer = SAYS_STANDS;
+            return !bpf_skb_store_bytes(skb, offsetof(struct message, says), &answer, sizeof(answer), 0);
         }
+        pair->heard = bpf_ktime_get_ns();
+        pair->wants = 0;
         return 0;
     }
-    if (pair && pair->keeper == worker && pair->made == message.made)
-        pair->heard = message.says == SAYS_ENDED
-                          ? 0
-                          : bpf_ktime_get_ns() + (message.says == SAYS_AWAY ? AWAY_FOR : 0);
+    if (!pair || pair->keeper != worker || pair->made != message.made)
+        return 0;
+    __u64 clock = bpf_ktime_get_ns();
+    if (message.says == SAYS_STANDS) {
+        if ((__s64)(clock - pair->heard) > 0)
+            pair->heard = clock;
+        return 0;
+    }
+    pair->heard = message.says == SAYS_ENDED ? 0 : clock + (message.says == SAYS_AWAY ? AWAY_FOR : 0);
     return 0;
 }

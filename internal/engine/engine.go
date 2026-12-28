@@ -92,6 +92,7 @@ const (
 	SaysEnded   = 4
 	saysNumbers = 5
 	SaysHere    = 6
+	SaysAsk     = 7
 )
 
 // Give gives the worker that a machine has moved to its numbers in one connection.

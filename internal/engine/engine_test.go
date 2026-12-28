@@ -682,8 +682,15 @@ func TestDrift(t *testing.T) {
 	is := w.dialAsk(c) // message 0
 	w.must(is.ask(10, 20000))
 	w.must(is.ask(10, 20000))
-	for range 10 {
-		w.must(is.ask(10, 20000)) // the standby says something else now
+	w.must(is.ask(10, 20000)) // the standby says something else now
+	for range 100 {           // and may be late to
+		if apart, _ := w.flowsApart(s.on); apart == 1 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	for range 9 {
+		w.must(is.ask(10, 20000))
 	}
 	if apart, _ := w.flowsApart(s.on); apart != 1 {
 		t.Errorf("%d connections differ, not 1", apart)
@@ -1108,6 +1115,32 @@ func TestStandbyAsks(t *testing.T) {
 }
 
 // Its worker is there, so it is the machine that has died: nothing is asked.
+// The keeper's daemon has died, and its programs keep the pair all the same.
+func TestKeepersDaemonDies(t *testing.T) {
+	w := newWorld(t, 2)
+	c, p, s := w.box("c", 0, "10.64.0.2"), w.box("p", 0, "10.64.0.3"), w.box("s", 1, "10.64.0.4")
+	w.hold(p, s)
+	w.pair(p, s, PairLive)
+	go serve(p.listen(t, ":80"), nil)
+	go serve(s.listen(t, ":80"), nil)
+	is := w.dialAsk(c)
+	for range 20 {
+		w.must(in(p.on.space, func() error { return p.on.engine.Say(SaysAsk, theNetwork, pairKey.Address, 5) }))
+		time.Sleep(150 * time.Millisecond)
+		w.must(is.ask(2000, 9000))
+		if silent := time.Duration(monotonic() - w.pairNow(p.on).Heard); silent > 500*time.Millisecond {
+			t.Fatalf("the keeper's programs were last heard %v ago", silent)
+		}
+	}
+	if w.pairNow(p.on).Lost != 0 {
+		t.Error("the keeper was given up")
+	}
+	w.expect(s.on, 0, PairLive)
+	w.die(p)
+	w.must(is.ask(2000, 9000))
+	w.expect(s.on, 1, PairAlone)
+}
+
 func TestStandbyNeedNotAsk(t *testing.T) {
 	w, c, p, s := setup(t, 2, 1, 0, 1)
 	go serve(p.listen(t, ":80"), nil)

@@ -133,6 +133,10 @@ func (d *Daemon) keepPairs(state *virtax.State, now time.Time) error {
 			}
 			if virtax.AddressOf(label.Worker) != here {
 				// The keeper is not heard, and the active machine is here: it goes on alone.
+				// Its programs answer, also while its daemon starts again.
+				if err := d.engine.Say(engine.SaysAsk, number, key.Address, label.Made); err != nil {
+					return fmt.Errorf("asking after a standby: %w", err)
+				}
 				silent := silentFor(pair.Heard)
 				switch {
 				case !label.Standby.IsValid() || is.busy || !is.here:

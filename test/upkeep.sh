@@ -15,8 +15,8 @@ ask() { local name=$1 out=$2; shift 2; in_machine "$name" python3 -c "$(cat "$he
 unbroken() { grep -q "^[1-9][0-9]* answers, 0 broken" "$state/$2" && ok "$1: $(head -n 1 "$state/$2")" || no "$1" "$(cat "$state/$2")"; }
 standby() { $S standby list "$(net a)" --json | jq -r ".[0].$1"; }
 is_ready() { [ "$(standby state)" = ready ]; }
-pair() { echo "$(standby active) $(standby standby)"; }
 holder_id() { vx machine list --json | jq -r --arg at "$1" '.machines[] | select(any(.shape.devices[]; .address == $at)) | .id'; }
+pair() { echo "$(holder_id "$(standby active)") $(holder_id "$(standby standby)")"; } # another machine may get the same address
 # All the while, from both workers: the connection is one, and old ones too.
 during() { # NAME COMMAND...
   local name=$1; shift
