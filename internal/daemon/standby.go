@@ -59,6 +59,7 @@ type standbyState struct {
 	missing time.Time // since when one of the two is
 	found   time.Time // when it was first seen in the making here
 	made    uint64
+	ended   uint64    // the pair that was ended last
 	live    time.Time // since when the programs know both
 	gave    time.Time // when the active machine's numbers were last given to the keeper
 	told    uint64    // the pair whose takeover was told
@@ -122,6 +123,9 @@ func (d *Daemon) keepPairs(state *virtax.State, now time.Time) error {
 			}
 			if at := on(label.Active); at.Kind != 0 {
 				is.here = at.Kind == virtax.Here
+			}
+			if label.Made != 0 && label.Made == is.ended {
+				continue // the label is from before that
 			}
 			is.label = label
 			if label.Made == 0 {
@@ -904,7 +908,9 @@ func (d *Daemon) endPair(network policy.Policy, label policy.Standby, is *standb
 		case <-time.After(standbySays):
 		}
 	}
-	if err = d.setStandby(network, label, &next); err == nil && !tookOver && label.Standby.IsValid() {
+	err = d.setStandby(network, label, &next)
+	isLabelled := err == nil
+	if err == nil && !tookOver && label.Standby.IsValid() {
 		err = d.dismiss(ctx, label)
 	}
 	if errors.Is(err, errStandbyChanged) {
@@ -913,6 +919,9 @@ func (d *Daemon) endPair(network policy.Policy, label policy.Standby, is *standb
 	d.mutex.Lock()
 	defer d.mutex.Unlock()
 	is.busy = false
+	if isLabelled {
+		is.ended = label.Made
+	}
 	// Not at once: what ended this one may still go on.
 	is.next = time.Now().Add(standbyAgain)
 	if err != nil {

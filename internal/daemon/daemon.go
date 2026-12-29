@@ -100,6 +100,8 @@ type Daemon struct {
 	asleep   map[virtax.Address][]virtax.Address // what hibernated machines held
 	apiError string
 	apiAt    time.Time
+	asked    uint64 // how many times the policies were asked for
+	known    uint64 // which of those times they are from
 	problems map[string]string
 	history  []Happening
 	watchers map[chan Happening]struct{}
@@ -821,6 +823,10 @@ func (d *Daemon) recoverForks(ctx context.Context) {
 func (d *Daemon) readPolicies(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
+	d.mutex.Lock()
+	d.asked++
+	asked := d.asked
+	d.mutex.Unlock()
 	networks, err := d.settings.API.Networks(ctx)
 	if err != nil {
 		return err
@@ -852,7 +858,12 @@ func (d *Daemon) readPolicies(ctx context.Context) error {
 	}
 	d.mutex.Lock()
 	defer d.mutex.Unlock()
-	d.policies, d.apiAt = policies, time.Now()
+	if asked < d.known {
+		// Several ask at a time, and this answer took longer than a later one.
+		// With it a pair that has ended would be there again.
+		return nil
+	}
+	d.policies, d.apiAt, d.known = policies, time.Now(), asked
 	for _, is := range policies {
 		for _, problem := range is.Problems {
 			if d.problems["network "+is.ID] != problem {
