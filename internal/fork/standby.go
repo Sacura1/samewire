@@ -65,10 +65,10 @@ func (f Forker) MakeTwin(ctx context.Context, twin Twin) (copied virtax.Machine,
 	only := []*one{each}
 	undo := &undoing{written: written}
 	defer func() {
-		if err != nil {
-			undo.all(context.WithoutCancel(ctx), f)
-		}
 		f.dropWarm(ctx, only)
+		if err != nil {
+			f.takeAllBack(ctx, undo, name, only)
+		}
 		if each.paused {
 			_ = written.file.Close() // the daemon lets it go
 		} else {

@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -30,6 +31,7 @@ const (
 	standInFor = "SAMEWIRE_TEST_CLUSTER"
 	makeHere   = "SAMEWIRE_TEST_MAKE"
 	killAt     = "SAMEWIRE_TEST_KILL_AT"
+	stopOnly   = "SAMEWIRE_TEST_STOP" // the caller is asked to stop, and not killed
 )
 
 type thing struct {
@@ -55,7 +57,10 @@ func TestMain(m *testing.M) {
 	switch {
 	case os.Getenv(makeHere) != "":
 		directory := os.Getenv(makeHere)
-		_, err := forkerFor(directory).Make(context.Background(), virtax.Network{ID: "net_web", Name: "web"}, Options{Name: "copy"})
+		settles = 200 * time.Millisecond
+		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGUSR1)
+		defer cancel()
+		_, err := forkerFor(directory).Make(ctx, virtax.Network{ID: "net_web", Name: "web"}, Options{Name: "copy"})
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
@@ -75,11 +80,20 @@ func standIn(path string, args []string) {
 	is := readCluster(path)
 	is.Calls++
 	at, _ := strconv.Atoi(os.Getenv(killAt))
-	kill := func() { must(syscall.Kill(syscall.Getppid(), syscall.SIGKILL)) }
+	kill := func() {
+		if os.Getenv(stopOnly) == "" {
+			must(syscall.Kill(syscall.Getppid(), syscall.SIGKILL))
+			return
+		}
+		must(syscall.Kill(syscall.Getppid(), syscall.SIGUSR1))
+		time.Sleep(100 * time.Millisecond) // the caller does not wait for the answer
+	}
 	if at == -is.Calls {
 		kill() // it is killed, and what it asked for is not done
-		writeCluster(path, is)
-		os.Exit(1)
+		if os.Getenv(stopOnly) == "" {
+			writeCluster(path, is)
+			os.Exit(1)
+		}
 	}
 	if is.Away != "" && slices.Contains(args, is.Away) {
 		fmt.Fprintln(os.Stderr, "error: its worker does not answer")
@@ -112,7 +126,9 @@ func readCluster(path string) *cluster {
 func writeCluster(path string, is *cluster) {
 	text, err := json.Marshal(is)
 	must(err)
-	must(os.WriteFile(path, text, 0o600))
+	// Whoever is stopped here leaves the old one or the new one.
+	must(os.WriteFile(path+".new", text, 0o600))
+	must(os.Rename(path+".new", path))
 }
 
 func (c *cluster) find(kind, id string) *thing {
@@ -324,6 +340,38 @@ func TestKilledAtEveryStep(t *testing.T) {
 						t.Fatalf("not taken back after %d tries: %v", try, err)
 					}
 					time.Sleep(10 * time.Millisecond)
+				}
+				is := readCluster(filepath.Join(directory, "cluster"))
+				for _, machine := range is.Things["machine"] {
+					if machine.Phase != "running" {
+						t.Errorf("%s is left %s", machine.Name, machine.Phase)
+					}
+				}
+				if got := count(is); got != "3 machines, 3 disks, 1 networks, 0 points" {
+					t.Errorf("left: %s", got)
+				}
+			})
+		}
+	}
+}
+
+// Asks the maker to stop at every thing it asks virtax for. It removes what was
+// made itself, also when it did not wait for the answer that tells what it was.
+func TestStoppedAtEveryStep(t *testing.T) {
+	directory := newCluster(t)
+	if err := maker(directory, 0).Run(); err != nil {
+		t.Fatal(err)
+	}
+	steps := readCluster(filepath.Join(directory, "cluster")).Calls
+	for step := 1; step <= steps; step++ {
+		for _, at := range []int{-step, step} {
+			t.Run(strconv.Itoa(at), func(t *testing.T) {
+				t.Parallel()
+				directory := newCluster(t)
+				stopped := maker(directory, at)
+				stopped.Env = append(stopped.Env, stopOnly+"=1")
+				if stopped.Run() == nil {
+					return // it was done
 				}
 				is := readCluster(filepath.Join(directory, "cluster"))
 				for _, machine := range is.Things["machine"] {

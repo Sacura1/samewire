@@ -93,6 +93,7 @@ func (r *record) done() {
 // unfinished is what a record's steps leave to be taken back.
 type unfinished struct {
 	name string
+	of   []string // the names of the machines it copied, which may be gone since
 	held []string
 	made map[string][]string
 }
@@ -207,6 +208,30 @@ func (f Forker) letGo(ctx context.Context, held []string) error {
 	})
 }
 
+// takeAllBack removes what was made, and what virtax made and could not tell
+// of: a maker that is stopped, or whose machine dies, does not wait for the
+// answer to what it asked for last, and virtax finishes it all the same.
+func (f Forker) takeAllBack(ctx context.Context, undo *undoing, name string, forked []*one) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	left := unfinished{name: name, made: undo.made}
+	if left.made == nil {
+		left.made = map[string][]string{}
+	}
+	for _, each := range forked {
+		left.of = append(left.of, each.machine.Name)
+	}
+	// Twice: it may still be under way.
+	for range 2 {
+		time.Sleep(settles)
+		if err := f.findMade(ctx, &left); err != nil {
+			f.Say("some of what was made for %s may be left behind (%v)", name, err)
+		}
+		(&undoing{made: left.made}).all(ctx, f)
+		left.made = map[string][]string{}
+	}
+}
+
 // findMade adds what was asked for and not written down any more. No two
 // forks have the same name, so all that has the name is this one's.
 func (f Forker) findMade(ctx context.Context, left *unfinished) error {
@@ -222,7 +247,9 @@ func (f Forker) findMade(ctx context.Context, left *unfinished) error {
 	if err != nil {
 		return err
 	}
+	of := slices.Clone(left.of)
 	for _, is := range machines {
+		of = append(of, is.Name)
 		if is.Labels[made] == left.name {
 			add("machine", is.ID)
 		}
@@ -237,8 +264,8 @@ func (f Forker) findMade(ctx context.Context, left *unfinished) error {
 		return err
 	}
 	for _, point := range points.Points {
-		if slices.ContainsFunc(machines, func(is virtax.Machine) bool {
-			return point.Name == left.name+"-"+is.Name || point.Name == left.name+warmName+is.Name
+		if slices.ContainsFunc(of, func(name string) bool {
+			return point.Name == left.name+"-"+name || point.Name == left.name+warmName+name
 		}) {
 			add("point", point.ID)
 		}

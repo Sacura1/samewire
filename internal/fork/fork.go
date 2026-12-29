@@ -141,7 +141,7 @@ func (f Forker) Make(ctx context.Context, network virtax.Network, options Option
 	defer func() {
 		if err != nil {
 			f.Say("the fork was not made: removing what was")
-			undo.all(context.WithoutCancel(ctx), f)
+			f.takeAllBack(ctx, undo, options.Name, forked)
 		}
 		for _, each := range forked {
 			if each.paused {
