@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"time"
 )
 
 // API is virtax's API, reached through the vx command.
@@ -110,16 +111,65 @@ func (a API) Ask(ctx context.Context, into any, args ...string) error {
 	return nil
 }
 
+const (
+	askedAgain = 250 * time.Millisecond // an answer takes about 10
+	askedMost  = 3
+)
+
+// soon asks again when an answer is late, and takes the first that comes.
+// Clients may be waiting for it, and one that hangs is not to hold them. It is
+// for questions only: what is asked for twice must change nothing.
+func soon[T any](ctx context.Context, ask func(context.Context) (T, error)) (T, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel() // those that are still asked
+	type answer struct {
+		is  T
+		err error
+	}
+	answers := make(chan answer, askedMost)
+	asked, open := 0, 0
+	next := func() {
+		asked++
+		open++
+		go func() {
+			is, err := ask(ctx)
+			answers <- answer{is, err}
+		}()
+	}
+	next()
+	again := time.NewTicker(askedAgain)
+	defer again.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			var none T
+			return none, ctx.Err()
+		case one := <-answers:
+			if open--; one.err == nil || open == 0 {
+				return one.is, one.err
+			}
+		case <-again.C:
+			if asked < askedMost {
+				next()
+			}
+		}
+	}
+}
+
 // Networks are the cluster's networks.
 func (a API) Networks(ctx context.Context) ([]Network, error) {
-	var answer struct{ Networks []Network }
-	return answer.Networks, a.Ask(ctx, &answer, "network", "list")
+	answer, err := soon(ctx, func(ctx context.Context) (is struct{ Networks []Network }, err error) {
+		return is, a.Ask(ctx, &is, "network", "list")
+	})
+	return answer.Networks, err
 }
 
 // Machines are the cluster's machines.
 func (a API) Machines(ctx context.Context) ([]Machine, error) {
-	var answer struct{ Machines []Machine }
-	return answer.Machines, a.Ask(ctx, &answer, "machine", "list")
+	answer, err := soon(ctx, func(ctx context.Context) (is struct{ Machines []Machine }, err error) {
+		return is, a.Ask(ctx, &is, "machine", "list")
+	})
+	return answer.Machines, err
 }
 
 // Node is a host of the cluster.

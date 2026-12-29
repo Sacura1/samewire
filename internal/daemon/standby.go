@@ -56,6 +56,7 @@ const (
 type standbyState struct {
 	label   policy.Standby // as it was at the last look
 	busy    bool
+	making  bool      // that is what it is busy with
 	missing time.Time // since when one of the two is
 	found   time.Time // when it was first seen in the making here
 	made    uint64
@@ -157,14 +158,14 @@ func (d *Daemon) keepPairs(state *virtax.State, now time.Time) error {
 				}
 				silent := silentFor(pair.Heard)
 				switch {
-				case !label.Standby.IsValid() || is.busy || !is.here:
+				case !label.Standby.IsValid() || (is.busy && !is.making) || !is.here:
 				case silent < hearsKeeper:
 					is.asking = ""
 					d.unmark(label, is, label.Active, now)
 					if err := d.engine.Say(engine.SaysHere, number, key.Address, label.Made); err != nil {
 						return fmt.Errorf("telling the keeper of a standby that the active machine's worker is there: %w", err)
 					}
-				case on(label.Active).Kind != virtax.Here:
+				case is.busy || on(label.Active).Kind != virtax.Here:
 				case pair.Lost != 0:
 					is.busy = true
 					go d.endPair(network, label, is, false)
@@ -573,7 +574,7 @@ func (d *Daemon) wantStandby(network policy.Policy, label policy.Standby, is *st
 		is.why = fmt.Sprintf("%s does not answer for %s", label.Active, label.Address)
 		return
 	}
-	is.busy = true
+	is.busy, is.making = true, true
 	go func() {
 		err := d.makeStandby(network, label)
 		d.freeStandby(is, err)
@@ -583,7 +584,7 @@ func (d *Daemon) wantStandby(network policy.Policy, label policy.Standby, is *st
 func (d *Daemon) freeStandby(is *standbyState, err error) {
 	d.mutex.Lock()
 	defer d.mutex.Unlock()
-	is.busy = false
+	is.busy, is.making = false, false
 	if err == nil {
 		is.failed, is.why = 0, ""
 		return
@@ -606,7 +607,6 @@ func (d *Daemon) setStandby(network policy.Policy, before policy.Standby, next *
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	d.labelling.Lock()
-	defer d.labelling.Unlock()
 	var err error
 	for range 4 {
 		err = d.settings.API.Label(ctx, network.ID, func(now virtax.Network) (map[string]string, error) {
@@ -632,18 +632,19 @@ func (d *Daemon) setStandby(network policy.Policy, before policy.Standby, next *
 			break
 		}
 	}
+	d.labelling.Unlock()
 	if err != nil {
 		return err
 	}
-	if err := d.readPolicies(ctx); err != nil {
-		return err
-	}
+	// The others are not to wait until it is known here.
 	d.mutex.Lock()
-	defer d.mutex.Unlock()
 	if d.engine == nil {
-		return errors.New("virtax's worker has gone")
+		err = errors.New("virtax's worker has gone")
+	} else {
+		err = d.engine.Say(engine.SaysLook, 0, 0, 0)
 	}
-	return d.engine.Say(engine.SaysLook, 0, 0, 0)
+	d.mutex.Unlock()
+	return errors.Join(d.readPolicies(ctx), err)
 }
 
 func (d *Daemon) forker() fork.Forker {
@@ -756,6 +757,7 @@ func (d *Daemon) makeStandbyOn(ctx context.Context, network policy.Policy, label
 			next := label
 			next.Worker, next.Made = keeper, uint64(time.Now().UnixMilli())
 			next.Asks = worker.Name != of.Worker && hasReferee(ctx, d.settings.API, d.at().String(), worker.At)
+			since := time.Now()
 			if err := set(next); err != nil {
 				return err
 			}
@@ -764,7 +766,7 @@ func (d *Daemon) makeStandbyOn(ctx context.Context, network policy.Policy, label
 			d.mutex.Lock()
 			holds := d.tooSlow[worker.Name].holds()
 			d.mutex.Unlock()
-			late = time.AfterFunc(holds, func() {
+			late = time.AfterFunc(holds-time.Since(since), func() {
 				defer close(ended)
 				if err := d.setStandby(network, next, &label); !errors.Is(err, errStandbyChanged) {
 					isLate.Store(true)

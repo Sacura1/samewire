@@ -29,6 +29,7 @@ import (
 const (
 	lookEvery   = 200 * time.Millisecond
 	askEvery    = 2 * time.Second
+	mostReads   = 4 // questions for the labels at a time
 	checkEvery  = 2 * time.Second
 	probeEvery  = 5 * time.Second
 	groupsEvery = 60 * time.Second
@@ -766,34 +767,47 @@ func (d *Daemon) name(number uint64) string {
 	return fmt.Sprintf("%016x", number)
 }
 
-// askPolicies keeps the networks' labels known.
+// askPolicies keeps the networks' labels known. When they have changed they are
+// asked for at once, also while an answer to an earlier question is awaited:
+// that one is of before, and clients may be waiting for the new one.
 func (d *Daemon) askPolicies(ctx context.Context) {
-	var asked time.Time
+	answers := make(chan error, mostReads)
+	open, again := 0, false
+	ask := func() {
+		open++
+		go func() { answers <- d.readPolicies(ctx) }()
+	}
+	ask()
+	var last time.Time
 	for {
-		err := d.readPolicies(ctx)
-		asked = time.Now()
-		if err != nil && ctx.Err() == nil {
-			d.trouble("api", err)
-		} else {
-			d.trouble("api", nil)
-		}
-	waiting:
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-d.hurry:
-				break waiting
-			case answer := <-d.refresh:
-				answer <- d.readPolicies(ctx)
-			case <-time.After(lookEvery):
-				d.mutex.Lock()
-				soon := d.unknown
-				d.unknown = false
-				d.mutex.Unlock()
-				if time.Since(asked) > askEvery || soon {
-					break waiting
-				}
+		select {
+		case <-ctx.Done():
+			return
+		case err := <-answers:
+			open--
+			last = time.Now()
+			if ctx.Err() == nil {
+				d.trouble("api", err)
+			}
+			if again {
+				again = false
+				ask()
+			}
+		case <-d.hurry:
+			if open < mostReads {
+				ask()
+			} else {
+				again = true
+			}
+		case answer := <-d.refresh:
+			go func() { answer <- d.readPolicies(ctx) }()
+		case <-time.After(lookEvery):
+			d.mutex.Lock()
+			soon := d.unknown
+			d.unknown = false
+			d.mutex.Unlock()
+			if open == 0 && (soon || time.Since(last) > askEvery) {
+				ask()
 			}
 		}
 	}
