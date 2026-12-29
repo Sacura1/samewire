@@ -15,7 +15,9 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -74,17 +76,38 @@ func keep(arg string) error {
 }
 
 // staying is for how long the name is kept: until the copy is taken and runs.
-// A copy's clock goes on from where it was taken.
-const staying = 30 * time.Second
+// A copy's clock goes on from where it was taken. There it goes soon after it
+// has given the name back.
+const (
+	staying = 2 * time.Minute
+	after   = 5 * time.Second
+)
 
-// stay leaves a process that keeps the name, and returns once it watches.
+// stay leaves a process that keeps the name, and returns once it watches. It
+// runs from memory: the file it came from can go at once, and nothing is left to
+// be written to the machine's disk, or to that of the copy, when it ends.
 func stay(other string) error {
 	is, err := os.Hostname()
 	if err != nil {
 		return err
 	}
-	stays := exec.Command("/proc/self/exe", "@staying="+is+"="+other)
-	stays.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	program, err := os.ReadFile("/proc/self/exe")
+	if err != nil {
+		return err
+	}
+	memory, err := unix.MemfdCreate("samewire-guest", unix.MFD_CLOEXEC)
+	if err != nil {
+		return fmt.Errorf("making room in memory: %w", err)
+	}
+	file := os.NewFile(uintptr(memory), "samewire-guest")
+	defer file.Close()
+	if _, err := file.Write(program); err != nil {
+		return err
+	}
+	stays := &exec.Cmd{
+		Path: "/proc/self/fd/3", Args: []string{"samewire-guest", "@staying=" + is + "=" + other},
+		ExtraFiles: []*os.File{file}, SysProcAttr: &syscall.SysProcAttr{Setsid: true},
+	}
 	watches, err := stays.StdoutPipe()
 	if err != nil {
 		return err
@@ -95,7 +118,21 @@ func stay(other string) error {
 	if _, err := watches.Read(make([]byte, 1)); err != nil {
 		return fmt.Errorf("the name is not kept: %w", errors.Join(err, stays.Wait()))
 	}
+	relieve(stays.Args, stays.Process.Pid)
 	return nil
+}
+
+// relieve ends those that were left earlier for a copy of the same name.
+func relieve(args []string, but int) {
+	same := strings.Join(args, "\x00") + "\x00"
+	processes, _ := filepath.Glob("/proc/[0-9]*/cmdline")
+	for _, each := range processes {
+		is, err := os.ReadFile(each)
+		number, _ := strconv.Atoi(filepath.Base(filepath.Dir(each)))
+		if err == nil && string(is) == same && number > 0 && number != but {
+			_ = unix.Kill(number, unix.SIGKILL)
+		}
+	}
 }
 
 // watch gives the machine its name back as soon as it is called the other. The
@@ -118,6 +155,7 @@ func watch(is, other string) error {
 			if err := unix.Sethostname([]byte(is)); err != nil {
 				return err
 			}
+			until = time.Now().Add(after)
 		}
 		left := time.Until(until)
 		if left <= 0 {

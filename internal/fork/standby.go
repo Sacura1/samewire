@@ -78,11 +78,13 @@ func (f Forker) MakeTwin(ctx context.Context, twin Twin) (copied virtax.Machine,
 	if err := written.note("name", name); err != nil {
 		return copied, 0, err
 	}
-	if err := f.warm(ctx, only, name, written); err != nil {
-		return copied, 0, err
-	}
+	// Before the first point: what is written to a disk after one takes up room
+	// of its own in the pool, for as long as a copy of it is there.
 	hostname, err := guest.Keep(ctx, f.API, twin.Of, name)
 	if err != nil {
+		return copied, 0, err
+	}
+	if err := f.warm(ctx, only, name, written); err != nil {
 		return copied, 0, err
 	}
 	if err := twin.Before(ctx); err != nil {
