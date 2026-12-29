@@ -36,6 +36,8 @@ const (
 	updateTakes = 30 * time.Second
 	updateBytes = 512 << 20 // with more to copy a new standby is as good
 	marking     = 3 * time.Second
+	settles     = time.Second // after this without another update one is looked after
+	looking     = 10 * time.Second
 )
 
 var errCannotUpdate = errors.New("the standby cannot be updated in place")
@@ -44,6 +46,7 @@ var errCannotUpdate = errors.New("the standby cannot be updated in place")
 type twinned struct {
 	of, copied virtax.Machine
 	device     string
+	hostname   string      // of both
 	worker     virtax.Node // of the copy
 	mark       uint64
 	copiedMark uint64    // or 0 while that is the one it was made with
@@ -227,7 +230,45 @@ func (d *Daemon) updateStandby(ctx context.Context, network policy.Policy, label
 	d.mutex.Lock()
 	d.twins[key] = &after
 	d.mutex.Unlock()
+	time.AfterFunc(settles, func() { d.lookAfter(network, key, &after) })
 	return nil
+}
+
+// lookAfter sees to it that a standby that was updated has the address and the
+// name again. Virtax takes them from it as it goes on, and what gives them back
+// runs in it unseen. One that has not got them could not take over, and is
+// better replaced. Nothing is done when it was updated once more meanwhile.
+func (d *Daemon) lookAfter(network policy.Policy, key holding, twins *twinned) {
+	last := func() bool { return d.twins[key] == twins }
+	d.mutex.Lock()
+	is := last()
+	d.mutex.Unlock()
+	if !is {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), looking)
+	defer cancel()
+	err := guest.Become(ctx, d.settings.API, twins.copied, twins.hostname, twins.device, key.address.Addr())
+	if err == nil {
+		return
+	}
+	// Virtax's control may be what does not answer, and then all is as it was.
+	if _, err := d.settings.API.Run(ctx, nil, "machine", "get", twins.of.ID, "--json"); err != nil {
+		return
+	}
+	d.mutex.Lock()
+	state := d.standbys[key]
+	if !last() || state == nil || state.busy || state.taking || !twins.isAt(state.label.Standby) ||
+		d.state == nil || d.state.Nets[virtax.AddressOf(state.label.Active)].Kind != virtax.Here {
+		d.mutex.Unlock()
+		return
+	}
+	state.busy, state.plain = true, state.label.Made
+	label := state.label
+	delete(d.twins, key)
+	d.mutex.Unlock()
+	d.log.Warn("a standby that was updated does not answer: another is made", "machine", twins.copied.Name, "why", err)
+	d.renewStandby(network, label, state)
 }
 
 // peers are the daemons of the other workers. Each has a key of its own, whose

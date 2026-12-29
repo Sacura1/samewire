@@ -769,15 +769,16 @@ func (d *Daemon) makeStandbyOn(ctx context.Context, network policy.Policy, label
 	next.Worker, next.Made = keeper, 0
 	next.Asks = worker.Name != of.Worker && hasReferee(ctx, d.settings.API, d.at().String(), worker.At)
 	var mark uint64
+	var called string
 	return d.pairUp(ctx, network, label, label, next, of, device, worker, func(ctx context.Context, before func(context.Context) error, after func(virtax.Machine) error) (virtax.Machine, time.Duration, error) {
 		kept := time.Now()
 		copied, still, err := d.forker().MakeTwin(ctx, fork.Twin{
 			Of: of, Device: device, Address: label.Address, On: worker.Name, Before: before,
-			Still: func(ctx context.Context) { mark = d.markTwin(ctx, of) },
+			Still: func(ctx context.Context, hostname string) { mark, called = d.markTwin(ctx, of), hostname },
 			After: func(_ context.Context, copied virtax.Machine) error { return after(copied) },
 		})
 		if err == nil && mark != 0 {
-			d.rememberTwin(network, label, &twinned{of: of, copied: copied, device: device, worker: worker, mark: mark, kept: kept})
+			d.rememberTwin(network, label, &twinned{of: of, copied: copied, device: device, hostname: called, worker: worker, mark: mark, kept: kept})
 		}
 		return copied, still, err
 	})

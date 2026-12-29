@@ -6,7 +6,10 @@
 # come and go without having heard a word on them. Every answer on one is a digest of all that was ever said on it,
 # so nothing can be lost, doubled or changed unseen. With THERE, the name of
 # another worker, the client runs on that; THERE_SSH is how ssh reaches it. Each
-# kill comes up to 3 seconds after the standby is ready, or always PAUSE.
+# kill comes up to 3 seconds after the standby is ready, or always PAUSE. With
+# TLS=1 a new TLS connection is opened before each kill, on every other of which
+# the two machines pick different keys. It has to have a standby before the kill,
+# and to go on through that and all later ones.
 . "$(dirname "$0")/lib.sh"
 trap finish EXIT
 S="sudo samewire"
@@ -16,6 +19,12 @@ lasts=$((600 + kills * 30)) # seconds; they end when the last kill is over
 image; network a
 machine srv a & machine c1 a ${THERE:+--on "$THERE"} & wait
 in_machine srv sh -c "nohup python3 -c '$(cat "$here/bulk.py")' serve >/dev/null 2>&1 &"
+if [ -n "${TLS:-}" ]; then
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -keyout "$state/key" -out "$state/crt" -subj /CN=test 2>/dev/null
+  cat "$state/key" "$state/crt" | vx machine fs write "$(id srv)" /tls.pem >/dev/null
+  in_machine srv sh -c "nohup python3 -c '$(cat "$here/tls.py")' serve >/dev/null 2>&1 &"
+  in_machine c1 sh -c "nohup python3 -c '$(cat "$here/tls.py")' asks $vip >/dev/null 2>&1 &"
+fi
 $S vip add "$(net a)" $vip
 in_machine srv ip address add $vip/32 dev eth0; in_machine srv arping -q -U -c 1 -I eth0 $vip
 until_ok 8 in_machine c1 ping -c 1 -W 1 $vip || no "the address does not answer"
@@ -40,7 +49,13 @@ section "$kills kills, with virtax $(vx version | cut -d' ' -f2 | tr -d ,) and $
 for i in $(seq "$kills"); do
   until_ok 90 is_ready || { no "kill $i: no standby is ready" "$(now)"; break; }
   sleep "${PAUSE:-$((RANDOM % 3)).$((RANDOM % 10))}"
+  if [ -n "${TLS:-}" ]; then
+    in_machine c1 sh -c "echo $((5443 + (i + 1) % 2)) > /ask.$i"; began=$(date +%s%N)
+    until_ok 10 in_machine c1 test -s "/tls.$i" || { no "kill $i: no new TLS connection"; break; }
+    sleep 0.3
+  fi
   is_covered || { uncovered=$((${uncovered:-0} + 1)); until_ok 90 is_covered || { no "kill $i: not every connection has a standby" "$(now)"; break; }; }
+  [ -z "${TLS:-}" ] || awk "BEGIN { print ($(date +%s%N) - $began) / 1e9 }" >> "$state/took"
   dead=$active; next=$standby; machine=$(holder "$dead"); began=$(clock)
   # Virtax may not answer for a while: the kill counts once it has done it.
   is_dead() { [ "$(vx machine get "$machine" --json 2>/dev/null | jq -r '.phase // .machine.phase')" = stopped ]; }
@@ -67,6 +82,11 @@ in_machine c1 grep -q ENDED /talk && no "the talk ended" "$(in_machine c1 tail -
 in_machine c1 cat /talk | tr -d '\r' > "$state/talk"
 awk '$1 != NR || $3 != $1 || $4 != $1 || NF != 4' "$state/talk" > "$state/wrong"
 [ -s "$state/wrong" ] && no "not every number had its own answer" "$(head -n 5 "$state/wrong")" || ok "and each of its $(wc -l < "$state/talk") numbers had its own answer"
+if [ -n "${TLS:-}" ]; then
+  in_machine c1 sh -c 'cat /tls.[0-9]*' | tr -d '\r' > "$state/tls"
+  [ "$(grep -c 'goes on$' "$state/tls")" = "$kills" ] && ok "$kills TLS connections opened between the kills: all go on, $(awk '{ all += $1 } END { print all }' "$state/tls") answers right" ||
+    no "$(grep -c 'goes on$' "$state/tls") of $kills TLS connections go on" "$(grep -v 'goes on$' "$state/tls")"
+fi
 in_machine c1 touch /now; sleep 5
 for each in 20 45; do
   in_machine c1 cat /quiet$each | tr -d '\r' > "$state/quiet"
@@ -74,4 +94,5 @@ for each in 20 45; do
     ok "one that says a number every $each seconds: $(tail -n 1 "$state/quiet")" || no "one that says a number every $each seconds" "$(tail -n 3 "$state/quiet")"
 done
 sort -n "$state/waited" | awk '{ all[NR] = $1 } END { printf "\n%d kills: median wait %.2f s, 95th percentile %.2f s, longest %.2f s\n", NR, all[int((NR + 1) / 2)], all[int(NR * 0.95 + 0.5)], all[NR] }'
+[ -z "${TLS:-}" ] || sort -n "$state/took" | awk '{ all[NR] = $1 } END { printf "A new TLS connection has a standby within %.1f s in the median, 95th percentile %.1f s, longest %.1f s\n", all[int((NR + 1) / 2)], all[int(NR * 0.95 + 0.5)], all[NR] }'
 echo "${uncovered:-0} times a kill waited until every connection had a standby again"

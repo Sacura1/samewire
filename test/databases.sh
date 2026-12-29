@@ -57,17 +57,21 @@ is "nginx: 48 MB over one TLS connection" "$(cat "$state/first")" "$big"
 is "PostgreSQL has each row once" "$(in_machine user psql -qAt -h $vip -U postgres -c 'select count(*), count(distinct by) from work' | tr -d '\r')" "300|1"
 
 section "Connections on which the two differ, as they are told the time"
-until_ok 30 sh -c "[ \"\$($S standby list $(net a) --json | jq -r '.[0].state')\" = ready ]" || no "no second standby"
 made() { local at; at=$($S standby list "$(net a)" --json | jq -r '.[0] | select(.state == "ready").standby // empty') # the same address may be given again
   [ -n "$at" ] && vx machine list --json | jq -r --arg at "$at" '.machines[] | select(any(.shape.devices[]; .address == $at)) | .name + " " + .id'; }
-differing() { # the standby's worker counts them, and this may be another
-  local n; n=$($S standby list "$(net a)" --json | jq -r '.[0].differing')
-  [ "$n" = null ] && n=$(ssh -n "$THERE_SSH" "sudo samewire standby list $(net a) --json" | jq -r '.[0].differing'); echo "$n"; }
-first=$(made); active=$($S standby list "$(net a)" --json | jq -r '.[0].active')
-rows 1001 1800 "select clock_timestamp() \\g /dev/null" & counts after 1800 time &
-until_ok 10 eval '[ "$(differing)" = 2 ]' && ok "both differ" || no "both differ" "$(differing)"
-other() { now=$(made); [ -n "$now" ] && [ "$now" != "$first" ]; }
-until_ok 80 other && ok "the standby is made anew by itself, as ${now% *}" || no "it is not made anew" "$($S standby list "$(net a)")"
-sleep 3; vx machine stop "$(vx machine list --json | jq -r --arg at "$active" '.machines[] | select(any(.shape.devices[]; .address == $at)) | .id')" --force >/dev/null 2>&1; wait
+has() { [ -n "$(made)" ]; }
+until_ok 30 has || no "no second standby"
+# What is told on the standby's worker, which may be another: the two may be the same again before anybody has looked.
+$S watch --json > "$state/told" 2>/dev/null & watches=$!
+[ -z "${THERE_SSH:-}" ] || { ssh -n "$THERE_SSH" "sudo timeout 120 samewire watch --json" > "$state/told.there" 2>/dev/null & }
+told() { cat "$state"/told* | jq -r --arg network "$run-a" 'select(.network == $network) | .kind' | grep -cE "^($1)\$"; }
+sleep 1; since=$(told "differs"); first=$(made); active=$($S standby list "$(net a)" --json | jq -r '.[0].active')
+rows 1001 1800 "select clock_timestamp() \\g /dev/null" & asks=$!; counts after 1800 time & asks="$asks $!"
+differ() { [ "$(told differs)" -ge $((since + 2)) ]; }
+until_ok 10 differ && ok "both differ" || no "both differ" "$(told differs)"
+other() { now=$(made); [ -n "$now" ] && { [ "$now" != "$first" ] || [ "$(told 'standby updated')" -gt 0 ]; }; }
+until_ok 80 other && ok "the standby is the same again by itself: $([ "$now" = "$first" ] && echo "updated as it ran" || echo "made anew, as ${now% *}")" || no "it is not made the same" "$($S standby list "$(net a)")"
+sudo pkill -P $watches 2>/dev/null; kill $watches 2>/dev/null
+sleep 3; vx machine stop "$(vx machine list --json | jq -r --arg at "$active" '.machines[] | select(any(.shape.devices[]; .address == $at)) | .id')" --force >/dev/null 2>&1; wait $asks
 is "PostgreSQL: the session and its temporary table" "$(cat "$state/rows.1001")" "1800|1001|2800"
 is "Redis: every INCR once" "$(tail -n 1 "$state/after") $(sort -nu "$state/after" | wc -l)" "1800 1800"

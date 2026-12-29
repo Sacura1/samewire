@@ -5,6 +5,7 @@
 # that two copies of it never pick the same keys. On 5443 it is as it comes.
 # tls.py ask ADDRESS PORT NAME: opens one, says a number ten times a second and
 # checks every answer. It never connects again. What it saw is in /tls.NAME.
+# tls.py asks ADDRESS: does so for every file /ask.NAME that comes, which has the port in it.
 import hashlib, os, socket, ssl, sys, threading, time
 
 
@@ -63,5 +64,14 @@ def ask(address, port, name):
 if sys.argv[1] == "serve":
     threading.Thread(target=serve, args=(5444,), daemon=True).start()
     serve(5443)
+elif sys.argv[1] == "asks":
+    while True:
+        for each in os.listdir("/"):
+            if each.startswith("ask."):
+                port = open("/" + each).read().strip()
+                if port:
+                    os.unlink("/" + each)
+                    threading.Thread(target=ask, args=(sys.argv[2], port, each[4:]), daemon=True).start()
+        time.sleep(0.05)
 else:
     ask(*sys.argv[2:])

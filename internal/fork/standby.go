@@ -29,7 +29,7 @@ type Twin struct {
 	Before func(context.Context) error
 	// Still is called while the machine is held, when the copy that is made
 	// next is the same as it.
-	Still func(context.Context)
+	Still func(ctx context.Context, hostname string)
 	After func(context.Context, virtax.Machine) error
 }
 
@@ -64,7 +64,7 @@ func (f Forker) MakeTwin(ctx context.Context, twin Twin) (copied virtax.Machine,
 	if err != nil {
 		return copied, 0, err
 	}
-	each := &one{machine: twin.Of, disks: map[string]string{}, kept: map[string]netip.Addr{}, held: map[string][]netip.Addr{}, still: twin.Still}
+	each := &one{machine: twin.Of, disks: map[string]string{}, kept: map[string]netip.Addr{}, held: map[string][]netip.Addr{}}
 	only := []*one{each}
 	undo := &undoing{written: written}
 	defer func() {
@@ -86,6 +86,9 @@ func (f Forker) MakeTwin(ctx context.Context, twin Twin) (copied virtax.Machine,
 	hostname, err := guest.Keep(ctx, f.API, twin.Of, name, twin.Device, twin.Address)
 	if err != nil {
 		return copied, 0, err
+	}
+	if twin.Still != nil {
+		each.still = func(ctx context.Context) { twin.Still(ctx, hostname) }
 	}
 	if err := f.warm(ctx, only, name, written); err != nil {
 		return copied, 0, err
