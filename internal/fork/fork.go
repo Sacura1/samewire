@@ -78,6 +78,7 @@ type one struct {
 	copy    virtax.Machine
 	kept    map[string]netip.Addr
 	held    map[string][]netip.Addr // moving addresses, by device
+	still   func(context.Context)   // called while it is held, once its point is taken
 }
 
 // all runs `do` for each at the same time, and gives every failure.
@@ -296,6 +297,13 @@ func (f Forker) capture(ctx context.Context, forked []*one, name string, undo *u
 	}
 	if failed == nil {
 		failed = all(forked, func(each *one) error { return f.taken(ctx, each) })
+	}
+	if failed == nil {
+		for _, each := range forked {
+			if each.still != nil {
+				each.still(ctx)
+			}
+		}
 	}
 	if err := errors.Join(failed, resume()); err != nil {
 		return 0, err

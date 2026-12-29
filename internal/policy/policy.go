@@ -43,7 +43,8 @@ type Policy struct {
 	Kept      map[netip.Addr]virtax.Address // each to the one machine that may have it
 	Standbys  []Standby
 	Rate      uint32
-	Broadcast virtax.Address // of the network's own range, or 0
+	Broadcast virtax.Address        // of the network's own range, or 0
+	Keys      map[netip.Addr]string // the names of its workers' keys, by their addresses
 	Problems  []string
 }
 
@@ -53,7 +54,14 @@ func Of(network virtax.Network, on bool) Policy {
 	p := Policy{
 		Number: virtax.Number(network.ID), ID: network.ID, Name: network.Name,
 		On: on, Rate: DefaultRate, ForkOf: network.Labels[ForkOf],
-		Kept: map[netip.Addr]virtax.Address{},
+		Kept: map[netip.Addr]virtax.Address{}, Keys: map[netip.Addr]string{},
+	}
+	for name, value := range network.Labels {
+		if at, is := strings.CutPrefix(name, key); is {
+			if worker, err := netip.ParseAddr(at); err == nil && value != "" {
+				p.Keys[worker] = value
+			}
+		}
 	}
 	switch said := network.Labels[Switch]; said {
 	case "":
@@ -111,7 +119,13 @@ type Standby struct {
 	Asks    bool
 }
 
-const asks = "asks"
+const (
+	asks = "asks"
+	key  = "samewire.key-"
+)
+
+// KeyOf is the label by which a worker's key is known to the others.
+func KeyOf(worker netip.Addr) string { return key + worker.String() }
 
 // Speaks is the label by which the machine that goes on is marked, and Mark its value.
 func Speaks(address netip.Addr) string { return "samewire.speaks-" + address.String() }

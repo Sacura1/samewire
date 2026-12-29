@@ -48,9 +48,14 @@ const (
 	apartEvery   = time.Second
 	apartLasts   = 3 * time.Second // one that ends before is not worth a new standby
 	renewSoonest = 5 * time.Second
-	flowsOver    = 2 * time.Minute  // what has ended is kept this long
-	flowsLeft    = 10 * time.Second // and what a pair that has ended leaves behind
-	flowsSilent  = 24 * time.Hour
+
+	// Where virtax can update a standby in place there is none for some tenths
+	// of a second only, and it is worth it for every connection.
+	updateSoonest = 300 * time.Millisecond
+	updateMost    = 2 * time.Second
+	flowsOver     = 2 * time.Minute  // what has ended is kept this long
+	flowsLeft     = 10 * time.Second // and what a pair that has ended leaves behind
+	flowsSilent   = 24 * time.Hour
 )
 
 type standbyState struct {
@@ -76,6 +81,8 @@ type standbyState struct {
 
 	look  time.Time // for connections on which the two differ, not before this
 	pace  pace
+	quick pace   // the same for updates in place
+	plain uint64 // the pair whose standby cannot be updated in place
 	apart map[engine.FlowKey]time.Time
 }
 
@@ -498,8 +505,13 @@ func (d *Daemon) isToRenew(is *standbyState, pair engine.Pair, now time.Time) bo
 	}
 	is.apart = apart
 	// With very many connections this takes a while, and is done less often.
-	is.look = now.Add(max(apartEvery, 20*time.Since(began)))
-	return now.Sub(first) >= apartLasts && is.pace.isTime(is.live, first, now, d.settings.Renew)
+	took := 20 * time.Since(began)
+	if is.plain != pair.Made {
+		is.look = now.Add(took)
+		return len(apart) > 0 && is.quick.isTime(is.live, first, now, updateSoonest, updateMost)
+	}
+	is.look = now.Add(max(apartEvery, took))
+	return now.Sub(first) >= apartLasts && is.pace.isTime(is.live, first, now, renewSoonest, d.settings.Renew)
 }
 
 // pace is how long a standby is kept at the least before it is made anew. While
@@ -510,10 +522,10 @@ type pace time.Duration
 
 // isTime reports whether a standby that is there since `live` may be made anew
 // for a connection that differs since `first`, and if so counts that.
-func (p *pace) isTime(live, first, now time.Time, most time.Duration) bool {
-	kept := min(max(time.Duration(*p), renewSoonest), most)
+func (p *pace) isTime(live, first, now time.Time, soonest, most time.Duration) bool {
+	kept := min(max(time.Duration(*p), soonest), most)
 	if first.Sub(live) >= most {
-		kept = renewSoonest // there was no need for long
+		kept = soonest // there was no need for long
 	}
 	if now.Sub(live) < kept {
 		return false
@@ -540,6 +552,22 @@ func hasEnded(flow engine.Flow) bool {
 }
 
 func (d *Daemon) renewStandby(network policy.Policy, label policy.Standby, is *standbyState) {
+	d.mutex.Lock()
+	isPlain := is.plain == label.Made
+	d.mutex.Unlock()
+	if !isPlain {
+		err := d.askUpdate(network, label, is)
+		d.mutex.Lock()
+		defer d.mutex.Unlock()
+		is.busy, is.apart = false, nil
+		if errors.Is(err, errCannotUpdate) {
+			is.plain = label.Made
+			d.log.Info("a standby cannot be updated in place: it is made anew when that is needed", "address", label.Address, "why", err)
+		} else if err != nil {
+			d.log.Warn("a standby was not updated: another is made", "address", label.Address, "why", err)
+		}
+		return
+	}
 	d.mutex.Lock()
 	is.told, is.apart = label.Made, nil
 	d.tell(Happening{Kind: "standby renewed", Network: d.name(network.Number), Address: label.Address.String(), Machine: label.Standby.String()})
@@ -737,7 +765,33 @@ func (d *Daemon) makeStandbyOn(ctx context.Context, network policy.Policy, label
 	if err != nil {
 		return fmt.Errorf("its address is %q", worker.At)
 	}
-	now := label
+	next := label
+	next.Worker, next.Made = keeper, 0
+	next.Asks = worker.Name != of.Worker && hasReferee(ctx, d.settings.API, d.at().String(), worker.At)
+	var mark uint64
+	return d.pairUp(ctx, network, label, label, next, of, device, worker, func(ctx context.Context, before func(context.Context) error, after func(virtax.Machine) error) (virtax.Machine, time.Duration, error) {
+		kept := time.Now()
+		copied, still, err := d.forker().MakeTwin(ctx, fork.Twin{
+			Of: of, Device: device, Address: label.Address, On: worker.Name, Before: before,
+			Still: func(ctx context.Context) { mark = d.markTwin(ctx, of) },
+			After: func(_ context.Context, copied virtax.Machine) error { return after(copied) },
+		})
+		if err == nil && mark != 0 {
+			d.rememberTwin(network, label, &twinned{of: of, copied: copied, device: device, worker: worker, mark: mark, kept: kept})
+		}
+		return copied, still, err
+	})
+}
+
+// pairUp has a machine and a copy of it stand for an address together. The
+// label is `was`, says while the copy is made that `next` is, and when that
+// fails it says `back`. What makes the copy calls `before` before the machine is
+// held still, and `after` once the copy runs.
+func (d *Daemon) pairUp(ctx context.Context, network policy.Policy, was, back, next policy.Standby, of virtax.Machine, device string, worker virtax.Node,
+	makes func(ctx context.Context, before func(context.Context) error, after func(virtax.Machine) error) (virtax.Machine, time.Duration, error),
+) error {
+	keeper := next.Worker
+	now := was
 	set := func(next policy.Standby) error {
 		if err := d.setStandby(network, now, &next); err != nil {
 			return err
@@ -750,54 +804,48 @@ func (d *Daemon) makeStandbyOn(ctx context.Context, network policy.Policy, label
 	var late *time.Timer
 	var isLate atomic.Bool
 	ended := make(chan struct{})
-	key := engine.MovingKey{Network: network.Number, Address: uint32(virtax.AddressOf(label.Address))}
-	copied, still, err := d.forker().MakeTwin(ctx, fork.Twin{
-		Of: of, Device: device, Address: label.Address, On: worker.Name,
-		Before: func(ctx context.Context) error {
-			next := label
-			next.Worker, next.Made = keeper, uint64(time.Now().UnixMilli())
-			next.Asks = worker.Name != of.Worker && hasReferee(ctx, d.settings.API, d.at().String(), worker.At)
-			since := time.Now()
-			if err := set(next); err != nil {
-				return err
+	key := engine.MovingKey{Network: network.Number, Address: uint32(virtax.AddressOf(was.Address))}
+	copied, still, err := makes(ctx, func(ctx context.Context) error {
+		next.Made = uint64(time.Now().UnixMilli())
+		since := time.Now()
+		if err := set(next); err != nil {
+			return err
+		}
+		// Were virtax to hang now, they would hang with it. The label goes
+		// back first, and only then is what was made removed.
+		d.mutex.Lock()
+		holds := d.tooSlow[worker.Name].holds()
+		d.mutex.Unlock()
+		late = time.AfterFunc(holds-time.Since(since), func() {
+			defer close(ended)
+			if err := d.setStandby(network, next, &back); !errors.Is(err, errStandbyChanged) {
+				isLate.Store(true)
+				stop()
 			}
-			// Were virtax to hang now, they would hang with it. The label goes
-			// back first, and only then is what was made removed.
-			d.mutex.Lock()
-			holds := d.tooSlow[worker.Name].holds()
-			d.mutex.Unlock()
-			late = time.AfterFunc(holds-time.Since(since), func() {
-				defer close(ended)
-				if err := d.setStandby(network, next, &label); !errors.Is(err, errStandbyChanged) {
-					isLate.Store(true)
-					stop()
-				}
-			})
-			// From here on the client is told that something has arrived only
-			// when the copy that is made next has it too. The keeper must know.
-			return d.keeperKnows(ctx, key, next)
-		},
-		After: func(_ context.Context, copied virtax.Machine) error {
-			next := now
-			for _, is := range copied.Shape.Devices {
-				if is.Name == device {
-					next.Standby, _ = netip.ParseAddr(is.Address)
-				}
+		})
+		// From here on the client is told that something has arrived only
+		// when the copy that is made next has it too. The keeper must know.
+		return d.keeperKnows(ctx, key, next)
+	}, func(copied virtax.Machine) error {
+		next := now
+		for _, is := range copied.Shape.Devices {
+			if is.Name == device {
+				next.Standby, _ = netip.ParseAddr(is.Address)
 			}
-			if !next.Standby.IsValid() {
-				return fmt.Errorf("%s has no address", copied.Name)
-			}
-			d.mutex.Lock()
-			err := errors.New("virtax's worker has gone")
-			if d.engine != nil {
-				err = d.giveCopied(key, next.Made, key32(next.Active), key32(next.Standby), virtax.AddressOf(keeper) == d.state.Config.Underlay)
-			}
-			d.mutex.Unlock()
-			if err != nil {
-				return fmt.Errorf("giving its worker the numbers of the connections: %w", err)
-			}
-			return set(next)
-		},
+		}
+		if !next.Standby.IsValid() {
+			return fmt.Errorf("%s has no address", copied.Name)
+		}
+		d.mutex.Lock()
+		err := errors.New("virtax's worker has gone")
+		if d.engine != nil {
+			err = d.giveCopied(key, next.Made, key32(next.Active), key32(next.Standby), virtax.AddressOf(keeper) == d.state.Config.Underlay)
+		}
+		d.mutex.Unlock()
+		if err != nil {
+			return fmt.Errorf("giving its worker the numbers of the connections: %w", err)
+		}
+		return set(next)
 	})
 	if late != nil && !late.Stop() {
 		<-ended
@@ -810,8 +858,8 @@ func (d *Daemon) makeStandbyOn(ctx context.Context, network policy.Policy, label
 	}
 	d.mutex.Unlock()
 	if err != nil {
-		if now.Made != 0 {
-			if back := d.setStandby(network, now, &label); back != nil && !errors.Is(back, errStandbyChanged) {
+		if now != was {
+			if back := d.setStandby(network, now, &back); back != nil && !errors.Is(back, errStandbyChanged) {
 				err = errors.Join(err, back)
 			}
 		}
@@ -820,10 +868,14 @@ func (d *Daemon) makeStandbyOn(ctx context.Context, network policy.Policy, label
 		}
 		return err
 	}
-	d.log.Info("made a standby", "machine", copied.Name, "of", of.Name, "worker", worker.Name, "heldStill", still)
+	kind, said := "ready", "made a standby"
+	if was.Standby.IsValid() {
+		kind, said = "standby updated", "updated a standby"
+	}
+	d.log.Info(said, "machine", copied.Name, "of", of.Name, "worker", worker.Name, "heldStill", still)
 	d.mutex.Lock()
 	defer d.mutex.Unlock()
-	d.tell(Happening{Kind: "ready", Network: d.name(network.Number), Address: label.Address.String(), Machine: now.Standby.String(), Before: label.Active.String()})
+	d.tell(Happening{Kind: kind, Network: d.name(network.Number), Address: was.Address.String(), Machine: now.Standby.String(), Before: was.Active.String()})
 	return nil
 }
 
@@ -836,7 +888,7 @@ func (d *Daemon) at() virtax.Address {
 // keeperKnows waits until the standby's worker follows the label.
 func (d *Daemon) keeperKnows(ctx context.Context, key engine.MovingKey, label policy.Standby) error {
 	put := uint64(0)
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline) && ctx.Err() == nil; time.Sleep(50 * time.Millisecond) {
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline) && ctx.Err() == nil; time.Sleep(10 * time.Millisecond) {
 		d.mutex.Lock()
 		if d.engine == nil {
 			d.mutex.Unlock()

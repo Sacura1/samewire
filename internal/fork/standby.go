@@ -27,7 +27,10 @@ type Twin struct {
 	// Before is called before the machine is captured, and After once the
 	// copy runs and has the address.
 	Before func(context.Context) error
-	After  func(context.Context, virtax.Machine) error
+	// Still is called while the machine is held, when the copy that is made
+	// next is the same as it.
+	Still func(context.Context)
+	After func(context.Context, virtax.Machine) error
 }
 
 var numbered = regexp.MustCompile(`-standby(-[0-9]+)?$`)
@@ -61,7 +64,7 @@ func (f Forker) MakeTwin(ctx context.Context, twin Twin) (copied virtax.Machine,
 	if err != nil {
 		return copied, 0, err
 	}
-	each := &one{machine: twin.Of, disks: map[string]string{}, kept: map[string]netip.Addr{}, held: map[string][]netip.Addr{}}
+	each := &one{machine: twin.Of, disks: map[string]string{}, kept: map[string]netip.Addr{}, held: map[string][]netip.Addr{}, still: twin.Still}
 	only := []*one{each}
 	undo := &undoing{written: written}
 	defer func() {
@@ -80,7 +83,7 @@ func (f Forker) MakeTwin(ctx context.Context, twin Twin) (copied virtax.Machine,
 	}
 	// Before the first point: what is written to a disk after one takes up room
 	// of its own in the pool, for as long as a copy of it is there.
-	hostname, err := guest.Keep(ctx, f.API, twin.Of, name)
+	hostname, err := guest.Keep(ctx, f.API, twin.Of, name, twin.Device, twin.Address)
 	if err != nil {
 		return copied, 0, err
 	}
@@ -168,6 +171,20 @@ func (f Forker) FindTwin(ctx context.Context, address, own netip.Addr) (string, 
 
 // Dismissed is where the standbys are written down that are to be removed.
 func Dismissed(records string) string { return filepath.Join(records, "dismissed") }
+
+// Doubt writes a standby down as one to be removed, until it is known to be
+// whole again: were the daemon to end meanwhile, it would be.
+func (f Forker) Doubt(id string) (whole func(), err error) {
+	written, err := newRecord(Dismissed(f.Records))
+	if err != nil {
+		return nil, err
+	}
+	if err := written.note("machine", id); err != nil {
+		written.done()
+		return nil, err
+	}
+	return written.done, nil
+}
 
 // Dismiss removes a standby that is not needed any more, with its disks. It goes
 // by the id, as another machine may have been given the address since. When it

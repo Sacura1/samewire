@@ -1,0 +1,491 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package daemon
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/Sacura1/samewire/internal/engine"
+	"github.com/Sacura1/samewire/internal/guest"
+	"github.com/Sacura1/samewire/internal/policy"
+	"github.com/Sacura1/samewire/internal/twin"
+	"github.com/Sacura1/samewire/internal/virtax"
+)
+
+// A machine and its standby run on the same input, and still come to differ
+// where a program is given something random. Where virtax has the patch for it,
+// the standby is then made the same as the active machine again as it runs: it
+// is given the memory and the blocks that either has written since they were the
+// same, and goes on from there. The active machine is held still for some
+// hundredths of a second. Its daemon leads; the one beside the standby, which
+// sees the two differ, asks it to, and does on the standby what it says.
+
+const (
+	updateTakes = 30 * time.Second
+	updateBytes = 512 << 20 // with more to copy a new standby is as good
+	marking     = 3 * time.Second
+)
+
+var errCannotUpdate = errors.New("the standby cannot be updated in place")
+
+// twinned is a pair whose two machines were the same when they were marked.
+type twinned struct {
+	of, copied virtax.Machine
+	device     string
+	worker     virtax.Node // of the copy
+	mark       uint64
+	copiedMark uint64    // or 0 while that is the one it was made with
+	kept       time.Time // when the machine was last made ready to be copied
+}
+
+func twinKey(network policy.Policy, label policy.Standby) holding {
+	return holding{network.Number, virtax.AddressOf(label.Address)}
+}
+
+// markTwin has what a machine writes from now on be known. It gives 0 where
+// virtax cannot do that.
+func (d *Daemon) markTwin(ctx context.Context, of virtax.Machine) uint64 {
+	ctx, cancel := context.WithTimeout(ctx, marking)
+	defer cancel()
+	machine, err := twin.Find(ctx, twin.Sockets, of.ID)
+	if err == nil {
+		defer machine.Close()
+		var marked *twin.Marked
+		if marked, err = machine.Mark(ctx, &twin.MarkRequest{}); err == nil {
+			return marked.Mark
+		}
+	}
+	d.log.Info("the standby is one that cannot be updated in place", "of", of.Name, "why", twin.Plain(err))
+	return 0
+}
+
+func (d *Daemon) rememberTwin(network policy.Policy, label policy.Standby, is *twinned) {
+	d.mutex.Lock()
+	defer d.mutex.Unlock()
+	d.twins[twinKey(network, label)] = is
+}
+
+func (t *twinned) isAt(standby netip.Addr) bool {
+	for _, is := range t.copied.Shape.Devices {
+		if is.Name == t.device {
+			return is.Address == standby.String()
+		}
+	}
+	return false
+}
+
+// askUpdate has the daemon beside the active machine update the standby here.
+func (d *Daemon) askUpdate(network policy.Policy, label policy.Standby, is *standbyState) error {
+	ctx, cancel := context.WithTimeout(context.Background(), updateTakes)
+	defer cancel()
+	d.mutex.Lock()
+	var active virtax.Net
+	if d.state != nil {
+		active = d.state.Nets[virtax.AddressOf(label.Active)]
+	}
+	d.mutex.Unlock()
+	switch active.Kind {
+	case virtax.Here:
+		d.mutex.Lock()
+		is.making = true
+		d.mutex.Unlock()
+		err := d.updateStandby(ctx, network, label)
+		d.mutex.Lock()
+		is.making = false
+		d.mutex.Unlock()
+		return err
+	case virtax.There:
+		link, err := d.peers.to(d, active.Worker().Addr())
+		if err != nil {
+			return fmt.Errorf("%w: %w", errCannotUpdate, err)
+		}
+		_, err = twin.NewPeerClient(link).Update(ctx, &twin.UpdateRequest{Network: network.Number, Address: label.Address.String(), Made: label.Made})
+		if code := status.Code(err); code == codes.FailedPrecondition || code == codes.Unavailable || code == codes.Unimplemented {
+			return fmt.Errorf("%w: %w", errCannotUpdate, err)
+		}
+		return err
+	}
+	return fmt.Errorf("%w: the active machine is nowhere", errCannotUpdate)
+}
+
+// updateStandby makes a standby the same again as the machine it stands by for,
+// which is here. When it cannot be done nothing has changed. When it fails there
+// is no standby.
+func (d *Daemon) updateStandby(ctx context.Context, network policy.Policy, label policy.Standby) error {
+	key := twinKey(network, label)
+	d.mutex.Lock()
+	is := d.twins[key]
+	d.mutex.Unlock()
+	if is == nil || !is.isAt(label.Standby) {
+		return fmt.Errorf("%w: it was not made by this daemon, or by another virtax", errCannotUpdate)
+	}
+	cannot := func(err error) error { return fmt.Errorf("%w: %w", errCannotUpdate, twin.Plain(err)) }
+	if time.Since(is.kept) > guest.Keeps-time.Minute {
+		kept := time.Now()
+		if _, err := guest.Keep(ctx, d.settings.API, is.of, is.copied.Name, is.device, label.Address); err != nil {
+			return cannot(err)
+		}
+		is.kept = kept
+	}
+	machine, err := twin.Find(ctx, twin.Sockets, is.of.ID)
+	if err != nil {
+		return cannot(err)
+	}
+	defer machine.Close()
+	var copied twin.TwinsClient
+	if label.Worker == d.at().Addr() {
+		here, err := twin.Find(ctx, twin.Sockets, is.copied.ID)
+		if err != nil {
+			return cannot(err)
+		}
+		defer here.Close()
+		copied = here
+	} else {
+		link, err := d.peers.to(d, label.Worker)
+		if err != nil {
+			return cannot(err)
+		}
+		copied = twin.NewTwinsClient(link)
+	}
+	about := func(ctx context.Context) context.Context { return twin.For(ctx, is.copied.ID) }
+	mark := is.copiedMark
+	if mark == 0 {
+		marked, err := copied.Mark(about(ctx), &twin.MarkRequest{SinceMade: true})
+		if err != nil {
+			return cannot(err)
+		}
+		mark = marked.Mark
+	}
+	// Each mark is good once.
+	d.mutex.Lock()
+	delete(d.twins, key)
+	d.mutex.Unlock()
+	whole, err := d.forker().Doubt(is.copied.ID)
+	if err != nil {
+		return err
+	}
+	back := policy.Standby{Address: label.Address, Active: label.Active}
+	next := back
+	next.Worker, next.Asks = label.Worker, label.Asks
+	after := *is
+	err = d.pairUp(ctx, network, label, back, next, is.of, is.device, is.worker, func(ctx context.Context, before func(context.Context) error, ran func(virtax.Machine) error) (virtax.Machine, time.Duration, error) {
+		began := time.Now()
+		if err := before(ctx); err != nil {
+			return is.copied, 0, err
+		}
+		known := time.Since(began)
+		halted, err := copied.Halt(about(ctx), &twin.HaltRequest{Mark: mark})
+		if err != nil {
+			return is.copied, 0, fmt.Errorf("halting the copy: %w", err)
+		}
+		from, err := machine.Capture(ctx, &twin.CaptureRequest{Mark: is.mark, Memory: halted.Memory, Disks: halted.Disks, Most: updateBytes})
+		if err != nil {
+			return is.copied, 0, fmt.Errorf("capturing what the machine wrote: %w", err)
+		}
+		to, err := copied.Renew(about(ctx))
+		if err != nil {
+			return is.copied, 0, fmt.Errorf("renewing the copy: %w", err)
+		}
+		var still time.Duration
+		bytes := 0
+		renewed, err := twin.Copy(from, to, func(one *twin.Captured) {
+			if state := one.GetState(); state != nil {
+				still, after.mark = time.Duration(state.StillUs)*time.Microsecond, state.Mark
+			}
+			bytes += len(one.GetPiece().GetData())
+		})
+		if err != nil {
+			return is.copied, still, fmt.Errorf("renewing the copy: %w", err)
+		}
+		after.copiedMark = renewed.Mark
+		same := time.Since(began)
+		if err := ran(is.copied); err != nil {
+			return is.copied, still, err
+		}
+		d.log.Info("the standby is the same again", "machine", is.copied.Name, "bytes", bytes, "labelled", known, "same", same, "all", time.Since(began))
+		return is.copied, still, nil
+	})
+	if err != nil {
+		if gone := d.dismiss(context.WithoutCancel(ctx), label); gone == nil {
+			whole()
+		}
+		return err
+	}
+	whole()
+	d.mutex.Lock()
+	d.twins[key] = &after
+	d.mutex.Unlock()
+	return nil
+}
+
+// peers are the daemons of the other workers. Each has a key of its own, whose
+// name is on the networks where it is needed: who may write there says who is
+// which.
+type peers struct {
+	mutex sync.Mutex
+	key   *twin.Key
+	links map[netip.Addr]*grpc.ClientConn
+	// Of which address a machine here is the standby, of the last one asked for.
+	standbys map[string]string
+}
+
+func (p *peers) own(d *Daemon) (twin.Key, error) {
+	p.mutex.Lock()
+	defer p.mutex.Unlock()
+	if p.key == nil {
+		key, err := twin.ReadKey(filepath.Join(filepath.Dir(d.settings.Records), "key"))
+		if err != nil {
+			return key, fmt.Errorf("this worker's key: %w", err)
+		}
+		p.key = &key
+	}
+	return *p.key, nil
+}
+
+// knows reports whether a key is that of a worker, or of any when none is given.
+func (d *Daemon) knows(worker netip.Addr, name string) bool {
+	d.mutex.Lock()
+	defer d.mutex.Unlock()
+	for _, network := range d.policies {
+		for at, is := range network.Keys {
+			if is == name && (at == worker || !worker.IsValid()) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (p *peers) to(d *Daemon, worker netip.Addr) (*grpc.ClientConn, error) {
+	key, err := p.own(d)
+	if err != nil {
+		return nil, err
+	}
+	p.mutex.Lock()
+	defer p.mutex.Unlock()
+	if link := p.links[worker]; link != nil {
+		return link, nil
+	}
+	link, err := key.Dial(net.JoinHostPort(worker.String(), strconv.Itoa(engine.Port)), func(name string) bool { return d.knows(worker, name) })
+	if err != nil {
+		return nil, err
+	}
+	if p.links == nil {
+		p.links = map[netip.Addr]*grpc.ClientConn{}
+	}
+	p.links[worker] = link
+	return link, nil
+}
+
+// servePeers serves the other workers from when a machine here and its standby,
+// or the other way round, are on two of them.
+func (d *Daemon) servePeers(ctx context.Context) {
+	var serves *grpc.Server
+	defer func() {
+		if serves != nil {
+			serves.Stop()
+		}
+	}()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Second):
+		}
+		needed, own := d.needsPeers()
+		if len(needed) == 0 && serves == nil {
+			continue
+		}
+		key, err := d.peers.own(d)
+		if err == nil && serves == nil {
+			var listens net.Listener
+			if listens, err = net.Listen("tcp4", net.JoinHostPort(own.String(), strconv.Itoa(engine.Port))); err == nil {
+				serves = key.Server(func(name string) bool { return d.knows(netip.Addr{}, name) })
+				twin.RegisterPeerServer(serves, peerServer{d: d})
+				twin.RegisterTwinsServer(serves, twinsServer{d: d})
+				go func(serves *grpc.Server) { d.trouble("other workers", serves.Serve(listens)) }(serves)
+			}
+		}
+		for _, network := range needed {
+			if err != nil {
+				break
+			}
+			if network.Keys[own] != key.Name {
+				d.labelling.Lock()
+				err = d.settings.API.Label(ctx, network.ID, func(virtax.Network) (map[string]string, error) {
+					return map[string]string{policy.KeyOf(own): key.Name}, nil
+				})
+				d.labelling.Unlock()
+				if errors.Is(err, virtax.ErrCrossed) {
+					err = nil // the next look finds out
+				}
+			}
+		}
+		d.trouble("keys", err)
+	}
+}
+
+// needsPeers gives the networks on which this worker has one machine of a pair and another worker the other.
+func (d *Daemon) needsPeers() (all []policy.Policy, own netip.Addr) {
+	d.mutex.Lock()
+	defer d.mutex.Unlock()
+	if d.state == nil || d.engine == nil {
+		return nil, own
+	}
+	for _, network := range d.policies {
+		for _, is := range network.Standbys {
+			if is.Made == 0 {
+				continue
+			}
+			active := d.state.Nets[virtax.AddressOf(is.Active)].Kind
+			keeps := virtax.AddressOf(is.Worker) == d.state.Config.Underlay
+			if (keeps && active == virtax.There) || (!keeps && active == virtax.Here) {
+				all = append(all, network)
+				break
+			}
+		}
+	}
+	return all, d.state.Config.Underlay.Addr()
+}
+
+type peerServer struct {
+	twin.UnimplementedPeerServer
+	d *Daemon
+}
+
+func (s peerServer) Update(ctx context.Context, asked *twin.UpdateRequest) (*twin.Updated, error) {
+	d := s.d
+	address, err := netip.ParseAddr(asked.Address)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	d.mutex.Lock()
+	network := d.policies[asked.Network]
+	var label policy.Standby
+	for _, is := range network.Standbys {
+		if is.Address == address {
+			label = is
+		}
+	}
+	if label.Made == 0 || label.Made != asked.Made || !label.Standby.IsValid() {
+		d.mutex.Unlock()
+		return nil, status.Error(codes.FailedPrecondition, "that pair is not one here")
+	}
+	is := d.standbyOf(asked.Network, address)
+	if is.busy {
+		d.mutex.Unlock()
+		return nil, status.Error(codes.Aborted, "something else is done to that pair")
+	}
+	is.busy, is.making = true, true
+	d.mutex.Unlock()
+	// It is seen through when who asked goes away.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), updateTakes)
+	defer cancel()
+	err = d.updateStandby(ctx, network, label)
+	d.mutex.Lock()
+	is.busy, is.making = false, false
+	d.mutex.Unlock()
+	if errors.Is(err, errCannotUpdate) {
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
+	}
+	if err != nil {
+		return nil, status.Error(codes.Aborted, err.Error())
+	}
+	return &twin.Updated{}, nil
+}
+
+// twinsServer passes on what another worker's daemon asks of a standby here. It
+// serves no other machine, and gives nothing of what is in one.
+type twinsServer struct {
+	twin.UnimplementedTwinsServer
+	d *Daemon
+}
+
+func (s twinsServer) standby(ctx context.Context) (*twin.Monitor, error) {
+	id := twin.About(ctx)
+	if !s.d.isStandby(ctx, id) {
+		return nil, status.Error(codes.PermissionDenied, "that machine is no standby here")
+	}
+	is, err := twin.Find(ctx, twin.Sockets, id)
+	if err != nil {
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
+	}
+	return is, nil
+}
+
+// isStandby asks virtax once for each machine: what is a standby stays one until it takes over.
+func (d *Daemon) isStandby(ctx context.Context, id string) bool {
+	d.peers.mutex.Lock()
+	defer d.peers.mutex.Unlock()
+	d.mutex.Lock()
+	standbys := map[string]bool{}
+	for _, network := range d.policies {
+		for _, is := range network.Standbys {
+			if d.state != nil && virtax.AddressOf(is.Worker) == d.state.Config.Underlay {
+				standbys[is.Address.String()] = true
+			}
+		}
+	}
+	d.mutex.Unlock()
+	if of, known := d.peers.standbys[id]; known {
+		return standbys[of]
+	}
+	machines, err := d.settings.API.Machines(ctx)
+	if err != nil {
+		return false
+	}
+	for _, is := range machines {
+		if of := is.Labels[policy.StandbyOf]; is.ID == id && of != "" {
+			d.peers.standbys = map[string]string{id: of}
+			return standbys[of]
+		}
+	}
+	return false
+}
+
+func (s twinsServer) Mark(ctx context.Context, asked *twin.MarkRequest) (*twin.Marked, error) {
+	is, err := s.standby(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer is.Close()
+	return is.Mark(ctx, asked)
+}
+
+func (s twinsServer) Halt(ctx context.Context, asked *twin.HaltRequest) (*twin.Halted, error) {
+	is, err := s.standby(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer is.Close()
+	return is.Halt(ctx, asked)
+}
+
+func (s twinsServer) Renew(from grpc.ClientStreamingServer[twin.Captured, twin.Renewed]) error {
+	is, err := s.standby(from.Context())
+	if err != nil {
+		return err
+	}
+	defer is.Close()
+	to, err := is.Renew(from.Context())
+	if err != nil {
+		return err
+	}
+	renewed, err := twin.Copy(from, to, nil)
+	if err != nil {
+		return err
+	}
+	return from.SendAndClose(renewed)
+}

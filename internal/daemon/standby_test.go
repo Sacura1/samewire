@@ -32,7 +32,7 @@ func made(length int, need func(second int) bool) (at []int) {
 		if first < 0 {
 			first = now
 		}
-		if when(now).Sub(when(first)) >= apartLasts && p.isTime(when(live), when(first), when(now), time.Minute) {
+		if when(now).Sub(when(first)) >= apartLasts && p.isTime(when(live), when(first), when(now), renewSoonest, time.Minute) {
 			at = append(at, now)
 			live, first = now+making, -1
 		}

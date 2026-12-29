@@ -44,11 +44,15 @@ func Give(ctx context.Context, api virtax.API, machine virtax.Machine, addresses
 	return err
 }
 
+// Keeps is for how long a machine can be copied after Keep.
+const Keeps = 10 * time.Minute
+
 // Keep gives the name the machine's programs know it by, and has a copy of the
-// machine that is taken now keep it. Virtax calls the copy by its own name as it
-// starts, and without this its programs would see that until Become.
-func Keep(ctx context.Context, api virtax.API, machine virtax.Machine, copied string) (string, error) {
-	out, err := run(ctx, api, machine, "@hostname", "@keep="+copied)
+// machine that is taken now keep it, and the address. Virtax calls the copy by
+// its own name as it starts and gives it its own address, and without this its
+// programs would be without theirs until Become.
+func Keep(ctx context.Context, api virtax.API, machine virtax.Machine, copied, device string, address netip.Addr) (string, error) {
+	out, err := run(ctx, api, machine, "@hostname", "@keep="+copied+"="+device+"="+address.String())
 	return strings.TrimSpace(string(out)), err
 }
 

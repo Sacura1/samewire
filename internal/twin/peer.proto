@@ -1,0 +1,22 @@
+// What the daemons of two workers ask each other. The standby's worker also
+// serves Mark, Halt and Renew of virtax.vmm.Twins, for the standbys it has.
+syntax = "proto3";
+
+package samewire;
+
+option go_package = "github.com/Sacura1/samewire/internal/twin";
+
+service Peer {
+  // Has the standby of an address made the same as the active machine again.
+  // Asked of the active machine's worker.
+  rpc Update(UpdateRequest) returns (Updated);
+}
+
+message UpdateRequest {
+  uint64 network = 1;
+  string address = 2;
+  // Which pair it is, as in the network's label.
+  uint64 made = 3;
+}
+
+message Updated {}

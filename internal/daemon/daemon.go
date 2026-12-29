@@ -120,6 +120,9 @@ type Daemon struct {
 	tooSlow map[string]slowness // the workers on which a copy did not run in time
 
 	labelling sync.Mutex // held while this daemon changes labels
+
+	twins map[holding]*twinned // what is needed to update the standbys of machines that run here
+	peers peers
 }
 
 // Happening is something worth telling.
@@ -139,6 +142,7 @@ func Run(ctx context.Context, settings Settings, log *slog.Logger) error {
 		policies: map[uint64]policy.Policy{}, problems: map[string]string{},
 		watchers: map[chan Happening]struct{}{}, asleep: map[virtax.Address][]virtax.Address{}, refresh: make(chan chan error),
 		hurry: make(chan struct{}, 1), standbys: map[holding]*standbyState{}, leaving: map[uint64]time.Time{}, moved: map[virtax.Address]time.Time{}, tooSlow: map[string]slowness{},
+		twins: map[holding]*twinned{},
 	}
 	wire, err := openWire()
 	if err != nil {
@@ -151,6 +155,7 @@ func Run(ctx context.Context, settings Settings, log *slog.Logger) error {
 	}
 	defer stop()
 	go d.askPolicies(ctx)
+	go d.servePeers(ctx)
 	go d.recoverForks(ctx)
 	go d.dismissAll(ctx)
 	waiting := false

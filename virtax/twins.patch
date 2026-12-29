@@ -673,7 +673,7 @@ index 02d5178..cf43985 100644
          stop.clone(),
      )
 diff --git a/worker/vmm/src/orders.rs b/worker/vmm/src/orders.rs
-index b818007..de06f16 100644
+index b818007..6c35761 100644
 --- a/worker/vmm/src/orders.rs
 +++ b/worker/vmm/src/orders.rs
 @@ -24,6 +24,8 @@ use crate::vm::{
@@ -685,24 +685,27 @@ index b818007..de06f16 100644
  const CONSOLE_BACKLOG: usize = 4096;
  const TYPING_PAUSE: Duration = Duration::from_millis(2);
  /// The longest a typing waits between tries while the machine takes none
-@@ -102,6 +104,8 @@ struct Shared {
+@@ -102,6 +104,10 @@ struct Shared {
      storage: Storage,
      assets: PathBuf,
      holding: Mutex<Holding>,
 +    /// Taken after `holding`, never before it.
 +    marks: Mutex<twins::Marks>,
++    /// What the worker told init last as it began.
++    begun: Mutex<Option<proto::Characters>>,
      /// Told whenever a machine that ended itself is stopped, for what waits
      /// for that without holding `holding`.
      ended: std::sync::Condvar,
-@@ -639,6 +643,7 @@ impl Orders {
+@@ -639,6 +645,8 @@ impl Orders {
                  storage,
                  assets,
                  holding: Mutex::new(holding),
 +                marks: Mutex::default(),
++                begun: Mutex::default(),
                  ended: std::sync::Condvar::new(),
                  changes,
                  out,
-@@ -748,6 +753,40 @@ impl Shared {
+@@ -748,6 +756,40 @@ impl Shared {
          held: &mut Held,
          state: Option<&Saved>,
          paused: bool,
@@ -743,7 +746,7 @@ index b818007..de06f16 100644
      ) -> anyhow::Result<()> {
          let named: Vec<&str> = held
              .fittings
-@@ -782,19 +821,10 @@ impl Shared {
+@@ -782,19 +824,10 @@ impl Shared {
          let start = if paused { Vm::start_paused } else { Vm::start };
          let vm = match state {
              None => start(setup, Beginning::Boot)?,
@@ -767,12 +770,22 @@ index b818007..de06f16 100644
                  held.machine = carried;
                  vm
              }
+@@ -1663,6 +1696,9 @@ impl vmm_server::Vmm for Orders {
+         let first = said.message().await?.ok_or_else(|| {
+             Status::invalid_argument("a call names its method in its first message")
+         })?;
++        if first.method == twins::BEGIN {
++            self.keep_begin(&first);
++        }
+         let own = crate::call::on_its_own(&first.method);
+         let (run, channel) = self
+             .blocking(move |shared| {
 diff --git a/worker/vmm/src/orders/twins.rs b/worker/vmm/src/orders/twins.rs
 new file mode 100644
-index 0000000..c799591
+index 0000000..097ccc3
 --- /dev/null
 +++ b/worker/vmm/src/orders/twins.rs
-@@ -0,0 +1,855 @@
+@@ -0,0 +1,932 @@
 +//! Keeps a machine made from a point of another one the same as that one, in
 +//! the vmm it has: see `Twins` in vmm.proto.
 +
@@ -784,7 +797,7 @@ index 0000000..c799591
 +
 +use super::{
 +    Arc, Bytes, Duration, Held, Holding, Orders, Phase, Request, Response, SeenName,
-+    Shared, Shown, Status, StreamExt, Streaming, Vm, cannot_save, cannot_start, ending,
++    Shared, Shown, Status, Stream, StreamExt, Streaming, Vm, cannot_save, cannot_start, ending,
 +    lock, other_assets, proto, unoccupied, unseen, unshown, wrong_phase,
 +};
 +use crate::proto::captured::{End, Is, Piece, State};
@@ -1426,11 +1439,12 @@ index 0000000..c799591
 +        // What was just laid is what the other one has.
 +        let number = begin(shared, held, marks, false)?;
 +        let laid = began.elapsed();
-+        // It counts as a boot: the worker then tells init, which has the other
-+        // machine's name and address now, everything of this one again.
++        let boots = held.boots;
 +        shared
 +            .boot_from(held, &come.state, come.paused)
 +            .map_err(|error| cannot_start(format!("{error:#}")))?;
++        // The worker is not to notice: init is told what it said again below.
++        held.boots = boots;
 +        if let Some(mark) = &mut marks.mark {
 +            mark.run = held.run;
 +        }
@@ -1461,7 +1475,78 @@ index 0000000..c799591
 +    }
 +}
 +
++/// How a worker tells init which machine it is in: its name, its nets.
++pub(super) const BEGIN: &str = "/virtax.init.Init/Begin";
++/// For how long init is told that again before it is left to the worker.
++const BEGINNING: Duration = Duration::from_secs(2);
++
 +impl Orders {
++    /// Keeps what a worker tells init as it begins, of all it says.
++    pub(super) fn keep_begin(&self, said: &proto::CallRequest) {
++        if let Some(said) = &said.said {
++            *lock(&self.shared.begun) = Some(said.clone());
++        }
++    }
++
++    /// Tells init, which has the other machine's name and address now, those
++    /// of this one again, as its worker did last. When that cannot be done
++    /// it is as if the machine had restarted itself, and the worker does it.
++    async fn begin_again(&self) {
++        let began = Instant::now();
++        let said = lock(&self.shared.begun).clone();
++        let told = match said {
++            Some(said) => tokio::time::timeout(BEGINNING, async {
++                let first = proto::CallRequest {
++                    method: BEGIN.to_owned(),
++                    said: Some(said),
++                };
++                let mut answers = self.call_init(tokio_stream::once(Ok(first))).await?;
++                while let Some(answer) = answers.next().await {
++                    answer?;
++                }
++                Ok::<_, Status>(())
++            })
++            .await
++            .unwrap_or_else(|_| Err(Status::deadline_exceeded("init does not answer"))),
++            None => Err(Status::not_found("no worker told it")),
++        };
++        match told {
++            Ok(()) => tracing::info!(
++                took_us = began.elapsed().as_micros(),
++                "init is told again which machine it is in"
++            ),
++            Err(status) => {
++                tracing::warn!(%status, "init could not be told again which machine it is in: that is left to the worker");
++                let _ = self
++                    .on_marks(|_, held, _| {
++                        held.boots += 1;
++                        Ok(())
++                    })
++                    .await;
++            }
++        }
++    }
++
++    async fn call_init(
++        &self,
++        said: impl Stream<Item = Result<proto::CallRequest, Status>> + Send + 'static,
++    ) -> Result<super::Answers<proto::Characters>, Status> {
++        let channel = self
++            .on_marks(|_, held, _| {
++                let run = held.run;
++                let vm = running(held)?;
++                let (connector, paused) = (vm.connector(), vm.paused());
++                Ok(held
++                    .connections
++                    .of(false, run, || crate::call::channel(connector, paused)))
++            })
++            .await?;
++        let said = Box::pin(said);
++        crate::call::call_with_parent(channel, said, None)
++            .await
++            .map(Response::into_inner)
++    }
++
 +    /// Does `work` on the machine this vmm has, and on its marks.
 +    async fn on_marks<T: Send + 'static>(
 +        &self,
@@ -1585,9 +1670,14 @@ index 0000000..c799591
 +        request: Request<Streaming<proto::Captured>>,
 +    ) -> Result<Response<proto::Renewed>, Status> {
 +        let come = come(request.into_inner()).await?;
-+        self.on_marks(move |shared, held, marks| renew(shared, held, marks, come))
-+            .await
-+            .map(Response::new)
++        let paused = come.paused;
++        let renewed = self
++            .on_marks(move |shared, held, marks| renew(shared, held, marks, come))
++            .await?;
++        if !paused {
++            self.begin_again().await;
++        }
++        Ok(Response::new(renewed))
 +    }
 +}
 +

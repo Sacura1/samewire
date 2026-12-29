@@ -343,6 +343,8 @@ func watch(ctx context.Context, is config, args []string) error {
 			fmt.Printf("%s  %s: gave %s its address %s back\n", at, each.Network, each.Machine, each.Address)
 		case "ready":
 			fmt.Printf("%s  %s: %s is ready to take %s over from %s\n", at, each.Network, each.Machine, each.Address, each.Before)
+		case "standby updated":
+			fmt.Printf("%s  %s: %s is the same as %s again, and has all the connections of %s\n", at, each.Network, each.Machine, each.Before, each.Address)
 		case "took over":
 			fmt.Printf("%s  %s: %s took %s over from %s, connections and all\n", at, each.Network, each.Machine, each.Address, each.Before)
 		case "standby lost":

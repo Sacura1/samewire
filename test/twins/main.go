@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: Apache-2.0
+
 // Command twins has a machine and its copy the same again, some times, and
 // compares all of their memory and disks afterwards, byte for byte.
 //
@@ -11,9 +13,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os/exec"
 	"log"
 	"maps"
+	"os/exec"
 	"slices"
 	"time"
 
