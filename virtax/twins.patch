@@ -1,0 +1,1801 @@
+diff --git a/worker/storage/proto/virtax/storage/storage.proto b/worker/storage/proto/virtax/storage/storage.proto
+index 49b6e4c..5da44c3 100644
+--- a/worker/storage/proto/virtax/storage/storage.proto
++++ b/worker/storage/proto/virtax/storage/storage.proto
+@@ -14,6 +14,61 @@ service Storage {
+   rpc Serving(ServingRequest) returns (ServingAnswer);
+ }
+ 
++// For a vmm that keeps a copy of another machine the same as it (virtax.vmm's
++// Twins): which blocks of a volume were written, what they hold, and other
++// bytes in their place. A storage server without it has only Storage.
++service Twins {
++  // The blocks written since the mark `since`, and a new mark from here on.
++  // The volume's machine is held still meanwhile: nothing is being written.
++  rpc Written(WrittenRequest) returns (WrittenAnswer);
++  rpc Read(ReadRequest) returns (stream BlocksRead);
++  // Writes bytes into a volume that no machine has attached.
++  rpc Lay(stream LayRequest) returns (LayAnswer);
++}
++
++message Extent {
++  uint64 at = 1;
++  uint64 size = 2;
++}
++
++message WrittenRequest {
++  string volume = 1;
++  // The mark last answered. 0: whatever was written before does not matter,
++  // and none of it is told.
++  uint64 since = 2;
++  // Only say the mark that stands since the volume was made, and forget
++  // nothing: refused when the volume was written before it was opened here.
++  bool only_mark = 3;
++}
++
++message WrittenAnswer {
++  uint64 mark = 1;
++  repeated Extent written = 2;
++}
++
++message ReadRequest {
++  string volume = 1;
++  repeated Extent extents = 2;
++}
++
++// `data` at `at`, or `zeros` bytes that are all zeros.
++message BlocksRead {
++  uint64 at = 1;
++  bytes data = 2;
++  uint64 zeros = 3;
++}
++
++message LayRequest {
++  string volume = 1;
++  uint64 at = 2;
++  bytes data = 3;
++  uint64 zeros = 4;
++}
++
++message LayAnswer {
++  uint64 laid = 1;
++}
++
+ message ServingRequest {}
+ 
+ message ServingAnswer {
+diff --git a/worker/storage/src/engine/disk.rs b/worker/storage/src/engine/disk.rs
+index 3c965a1..7175713 100644
+--- a/worker/storage/src/engine/disk.rs
++++ b/worker/storage/src/engine/disk.rs
+@@ -8,6 +8,7 @@ use super::cluster::{LayerName, VolumeName};
+ use super::extents::{Piece, Place};
+ use super::layer::{AppendError, Layer, Write};
+ use super::store::{Came, StoreError};
++use super::written::Written;
+ use super::{DiskError, SECTOR};
+ 
+ #[derive(Debug, Clone, PartialEq, Eq)]
+@@ -129,6 +130,8 @@ pub struct Disk {
+     /// Whether the end of the latest wait for the live layer to take writes
+     /// was said yet.
+     wait_told: AtomicBool,
++    /// Which blocks were written since they were last asked for.
++    written: Written,
+ }
+ 
+ /// How long a write that waits for its live layer to take writes waits
+@@ -165,7 +168,11 @@ enum Step {
+ 
+ impl Disk {
+     pub(super) fn new(volume: VolumeName, size: u64, chain: Chain) -> Self {
++        // Nothing was written yet to a live layer without an extent: what is
++        // marked from here on is all that was since that layer was made.
++        let whole = chain.live.as_ref().is_some_and(|live| live.extents() == 0);
+         Self {
++            written: Written::new(size, whole),
+             volume,
+             size: AtomicU64::new(size),
+             chain: RwLock::new(Arc::new(chain.counted(None))),
+@@ -185,10 +192,19 @@ impl Disk {
+         let from = self.size.fetch_max(to, Ordering::AcqRel);
+         match to < from {
+             true => Err(from),
+-            false => Ok(from),
++            false => {
++                if to > from {
++                    self.written.grown(to);
++                }
++                Ok(from)
++            }
+         }
+     }
+ 
++    pub fn written(&self) -> &Written {
++        &self.written
++    }
++
+     /// Whether the live layer was taken over and is held until its machine
+     /// runs here (not one let go for a switch).
+     pub fn held(&self) -> bool {
+@@ -372,9 +388,11 @@ impl Disk {
+         if data.is_empty() {
+             return Ok(());
+         }
+-        self.append(Write::Data {
+-            sector: at / SECTOR,
+-            data,
++        self.marked(at, data.len() as u64, || {
++            self.append(Write::Data {
++                sector: at / SECTOR,
++                data,
++            })
+         })
+     }
+ 
+@@ -383,12 +401,28 @@ impl Disk {
+         if len == 0 {
+             return Ok(());
+         }
+-        self.append(Write::Zero {
+-            sector: at / SECTOR,
+-            sectors: len / SECTOR,
++        self.marked(at, len, || {
++            self.append(Write::Zero {
++                sector: at / SECTOR,
++                sectors: len / SECTOR,
++            })
+         })
+     }
+ 
++    /// Marks the blocks before they are written and once more after: marks
++    /// taken in between are of what the blocks held before.
++    fn marked(
++        &self,
++        at: u64,
++        len: u64,
++        write: impl FnOnce() -> Result<(), DiskError>,
++    ) -> Result<(), DiskError> {
++        self.written.mark(at, len);
++        let done = write();
++        self.written.mark(at, len);
++        done
++    }
++
+     pub fn discard(&self, at: u64, len: u64) -> Result<(), DiskError> {
+         self.write_zeroes(at, len)
+     }
+diff --git a/worker/storage/src/engine/mod.rs b/worker/storage/src/engine/mod.rs
+index eb79a25..e689407 100644
+--- a/worker/storage/src/engine/mod.rs
++++ b/worker/storage/src/engine/mod.rs
+@@ -20,6 +20,7 @@ mod shared;
+ mod state;
+ mod store;
+ mod usage;
++mod written;
+ 
+ use std::collections::HashMap;
+ use std::io;
+@@ -32,6 +33,7 @@ pub use cluster::{
+     SeenFile, Segment, Told, Use, Volume, VolumeName,
+ };
+ pub use disk::{Chunks, Disk};
++pub use written::{MARKED, Unknown, Written};
+ pub use engine::{
+     DropFor, Engine, Followed, InUse, Marks, Refused, Released, STOP_WAITS_MOST, Tail, holding,
+ };
+diff --git a/worker/storage/src/engine/written.rs b/worker/storage/src/engine/written.rs
+new file mode 100644
+index 0000000..05ad03c
+--- /dev/null
++++ b/worker/storage/src/engine/written.rs
+@@ -0,0 +1,148 @@
++//! Which blocks of a volume were written since they were last asked for.
++
++use std::sync::atomic::{AtomicU64, Ordering};
++use std::sync::{PoisonError, RwLock};
++
++/// How much of the volume one mark stands for: a page of its machine's cache.
++pub const MARKED: u64 = 4096;
++
++struct Marks {
++    /// Tells these marks from all others, also from those of a storage server
++    /// before this one: they do not outlive it, and what was written while
++    /// they were not kept is not known.
++    number: u64,
++    /// The marks are of everything written since the volume was made.
++    whole: bool,
++    bits: Vec<AtomicU64>,
++}
++
++impl Marks {
++    fn new(size: u64, whole: bool) -> Self {
++        let words = size.div_ceil(MARKED).div_ceil(64);
++        Self {
++            number: number(),
++            whole,
++            bits: (0..words).map(|_| AtomicU64::new(0)).collect(),
++        }
++    }
++}
++
++/// A number no other marks have; never 0, which asks for no marks.
++fn number() -> u64 {
++    let mut bytes = [0; 8];
++    if getrandom::fill(&mut bytes).is_err() {
++        static NEXT: AtomicU64 = AtomicU64::new(1);
++        let since = std::time::SystemTime::now()
++            .duration_since(std::time::UNIX_EPOCH)
++            .unwrap_or_default();
++        let nanos = u64::try_from(since.as_nanos()).unwrap_or(u64::MAX / 2);
++        return nanos.wrapping_add(NEXT.fetch_add(1, Ordering::Relaxed)) | 1;
++    }
++    u64::from_le_bytes(bytes) | 1
++}
++
++pub struct Written(RwLock<Marks>);
++
++/// These are not the marks asked for: what was written since those is not
++/// known here.
++#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
++#[error("what was written to the volume since then is not known")]
++pub struct Unknown;
++
++impl Written {
++    pub(super) fn new(size: u64, whole: bool) -> Self {
++        Self(RwLock::new(Marks::new(size, whole)))
++    }
++
++    /// The volume is larger from now on.
++    pub(super) fn grown(&self, size: u64) {
++        *self.0.write().unwrap_or_else(PoisonError::into_inner) = Marks::new(size, false);
++    }
++
++    pub(super) fn mark(&self, at: u64, len: u64) {
++        if len == 0 {
++            return;
++        }
++        let marks = self.0.read().unwrap_or_else(PoisonError::into_inner);
++        let (first, last) = (at / MARKED, (at + len - 1) / MARKED);
++        for word in first / 64..=last / 64 {
++            let from = first.max(word * 64) % 64;
++            let to = last.min(word * 64 + 63) % 64;
++            let bits = (u64::MAX >> (63 - to)) & (u64::MAX << from);
++            if let Some(word) = usize::try_from(word).ok().and_then(|at| marks.bits.get(at)) {
++                word.fetch_or(bits, Ordering::AcqRel);
++            }
++        }
++    }
++
++    /// The number of the marks kept since the volume was made.
++    pub fn since_made(&self) -> Result<u64, Unknown> {
++        let marks = self.0.read().unwrap_or_else(PoisonError::into_inner);
++        marks.whole.then_some(marks.number).ok_or(Unknown)
++    }
++
++    /// The runs of bytes written since the marks `since` were begun, and the
++    /// number of those that are kept from now on. Of a `since` of 0 no runs
++    /// are told.
++    pub fn take(&self, since: u64) -> Result<(u64, Vec<(u64, u64)>), Unknown> {
++        let mut marks = self.0.write().unwrap_or_else(PoisonError::into_inner);
++        if since != 0 && since != marks.number {
++            return Err(Unknown);
++        }
++        let mut runs: Vec<(u64, u64)> = Vec::new();
++        for (word, bits) in (0u64..).zip(&mut marks.bits) {
++            let mut left = std::mem::take(bits.get_mut());
++            while since != 0 && left != 0 {
++                let at = (word * 64 + u64::from(left.trailing_zeros())) * MARKED;
++                left &= left - 1;
++                match runs.last_mut() {
++                    Some((from, size)) if *from + *size == at => *size += MARKED,
++                    _ => runs.push((at, MARKED)),
++                }
++            }
++        }
++        marks.number = number();
++        marks.whole = false;
++        Ok((marks.number, runs))
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn what_was_written_is_told_once_and_only_of_the_marks_asked_for() {
++        let written = Written::new(64 << 20, true);
++        let made = written.since_made().expect("nothing was written before");
++        written.mark(512, 512);
++        written.mark(63 * MARKED, 2 * MARKED);
++        written.mark(200 * MARKED + 1, 300 * MARKED);
++        let (next, runs) = written.take(made).expect("the marks that stand");
++        assert_eq!(
++            runs,
++            [
++                (0, MARKED),
++                (63 * MARKED, 2 * MARKED),
++                (200 * MARKED, 301 * MARKED),
++            ]
++        );
++        assert_eq!(written.take(made), Err(Unknown), "told already");
++        assert_eq!(written.since_made(), Err(Unknown));
++        written.mark(MARKED, 1);
++        let (_, runs) = written.take(next).expect("the new marks");
++        assert_eq!(runs, [(MARKED, MARKED)]);
++    }
++
++    #[test]
++    fn marks_begun_anew_and_those_of_a_grown_volume_say_nothing_of_before() {
++        let written = Written::new(MARKED * 3, false);
++        assert_eq!(written.since_made(), Err(Unknown));
++        written.mark(0, MARKED * 3);
++        let (next, runs) = written.take(0).expect("begun anew");
++        assert!(runs.is_empty());
++        written.grown(MARKED * 1000);
++        assert_eq!(written.take(next), Err(Unknown));
++        written.mark(MARKED * 999, MARKED);
++    }
++}
+diff --git a/worker/storage/src/lib.rs b/worker/storage/src/lib.rs
+index 5d1943b..5f1b4cf 100644
+--- a/worker/storage/src/lib.rs
++++ b/worker/storage/src/lib.rs
+@@ -9,6 +9,7 @@ pub mod memory;
+ mod metered;
+ mod orders;
+ mod pools;
++pub mod twins;
+ /// The vhost-user block server, for the vmm's tests to serve a volume as the
+ /// storage server does.
+ #[doc(hidden)]
+@@ -471,6 +472,7 @@ pub async fn serve(
+             })
+             .build()
+     };
++    let disks = engine.clone();
+     let orders = orders::Orders::new(engine.clone(), link.clone(), module, blocks.clone());
+     tokio::spawn(tell_disk(engine.clone(), link.clone(), stop.clone()));
+     tokio::spawn(tell_waiting(
+@@ -517,9 +519,13 @@ pub async fn serve(
+     let link_layer = GrpcServerLayer::new(GrpcTrust::Internal, METHODS, metrics_only);
+     let served = tokio::try_join!(
+         virtax_program::serve_unix(
+-            Server::builder().add_service(
+-                blocks_layer.layer(storage_server::StorageServer::from_arc(blocks.clone())),
+-            ),
++            Server::builder()
++                .add_service(
++                    blocks_layer.layer(storage_server::StorageServer::from_arc(blocks.clone())),
++                )
++                .add_service(
++                    blocks_layer.layer(twins_server::TwinsServer::new(twins::Twins { engine: disks })),
++                ),
+             &sockets.blocks,
+             stop.clone(),
+         ),
+diff --git a/worker/storage/src/twins.rs b/worker/storage/src/twins.rs
+new file mode 100644
+index 0000000..f724d45
+--- /dev/null
++++ b/worker/storage/src/twins.rs
+@@ -0,0 +1,150 @@
++//! What a vmm that keeps a machine's copy the same as the machine needs of
++//! their volumes: the blocks written, and other bytes in their place.
++
++use std::pin::Pin;
++use std::sync::Arc;
++
++use tokio_stream::{Stream, StreamExt};
++use tonic::{Request, Response, Status, Streaming};
++use virtax_machine::VolumeName;
++
++use crate::engine::{Disk, Engine, MARKED};
++
++/// The most bytes one message carries.
++pub const PIECE: u64 = 1 << 20;
++
++/// How many pieces read ahead of what the caller has taken.
++const AHEAD: usize = 8;
++
++type BlocksAhead = Pin<Box<dyn Stream<Item = Result<crate::BlocksRead, Status>> + Send>>;
++
++pub struct Twins {
++    pub engine: Arc<Engine>,
++}
++
++fn failed(error: impl std::fmt::Display) -> Status {
++    Status::unavailable(error.to_string())
++}
++
++impl Twins {
++    fn disk(&self, volume: &str) -> Result<Arc<Disk>, Status> {
++        self.engine
++            .disk(&VolumeName::from(volume.to_owned()))
++            .ok_or_else(|| Status::not_found(format!("the volume {volume} is not open here")))
++    }
++}
++
++/// Reads an extent and hands it on in pieces, those that are all zeros named.
++fn read(
++    disk: &Disk,
++    extent: &crate::Extent,
++    give: &mut dyn FnMut(crate::BlocksRead) -> bool,
++) -> Result<bool, Status> {
++    let end = extent
++        .at
++        .checked_add(extent.size)
++        .ok_or_else(|| Status::invalid_argument("an extent past all volumes"))?
++        .min(disk.size());
++    let mut at = extent.at;
++    while at < end {
++        let size = PIECE.min(end - at);
++        let mut data = vec![0; usize::try_from(size).map_err(failed)?];
++        disk.read(at, &mut data).map_err(failed)?;
++        let piece = match data.iter().all(|byte| *byte == 0) {
++            true => crate::BlocksRead {
++                at,
++                data: Vec::new(),
++                zeros: size,
++            },
++            false => crate::BlocksRead { at, data, zeros: 0 },
++        };
++        if !give(piece) {
++            return Ok(false);
++        }
++        at += size;
++    }
++    Ok(true)
++}
++
++#[tonic::async_trait]
++impl crate::twins_server::Twins for Twins {
++    async fn written(
++        &self,
++        request: Request<crate::WrittenRequest>,
++    ) -> Result<Response<crate::WrittenAnswer>, Status> {
++        let request = request.into_inner();
++        let disk = self.disk(&request.volume)?;
++        let unknown = |unknown: crate::engine::Unknown| {
++            Status::failed_precondition(format!("{}: {unknown}", request.volume))
++        };
++        let (mark, runs) = match request.only_mark {
++            true => (disk.written().since_made().map_err(unknown)?, Vec::new()),
++            false => disk.written().take(request.since).map_err(unknown)?,
++        };
++        let size = disk.size();
++        Ok(Response::new(crate::WrittenAnswer {
++            mark,
++            written: runs
++                .into_iter()
++                .map(|(at, long)| crate::Extent {
++                    at,
++                    size: long.min(size.saturating_sub(at)),
++                })
++                .collect(),
++        }))
++    }
++
++    async fn read(
++        &self,
++        request: Request<crate::ReadRequest>,
++    ) -> Result<Response<BlocksAhead>, Status> {
++        let request = request.into_inner();
++        let disk = self.disk(&request.volume)?;
++        let (give, taken) = tokio::sync::mpsc::channel(AHEAD);
++        tokio::task::spawn_blocking(move || {
++            for extent in &request.extents {
++                let mut hand_on = |piece| give.blocking_send(Ok(piece)).is_ok();
++                match read(&disk, extent, &mut hand_on) {
++                    Ok(true) => {}
++                    Ok(false) => return,
++                    Err(status) => {
++                        let _ = give.blocking_send(Err(status));
++                        return;
++                    }
++                }
++            }
++        });
++        Ok(Response::new(Box::pin(
++            tokio_stream::wrappers::ReceiverStream::new(taken),
++        )))
++    }
++
++    async fn lay(
++        &self,
++        request: Request<Streaming<crate::LayRequest>>,
++    ) -> Result<Response<crate::LayAnswer>, Status> {
++        let mut pieces = request.into_inner();
++        let mut laid = 0;
++        let mut into: Option<Arc<Disk>> = None;
++        while let Some(piece) = pieces.next().await {
++            let piece = piece?;
++            let disk = match &into {
++                Some(disk) if disk.volume().as_str() == piece.volume => Arc::clone(disk),
++                _ => self.disk(&piece.volume)?,
++            };
++            into = Some(Arc::clone(&disk));
++            let long = piece.zeros.max(piece.data.len() as u64);
++            tokio::task::spawn_blocking(move || match piece.zeros {
++                0 => disk.write(piece.at, &piece.data),
++                zeros => disk.write_zeroes(piece.at, zeros),
++            })
++            .await
++            .map_err(failed)?
++            .map_err(failed)?;
++            laid += long;
++        }
++        Ok(Response::new(crate::LayAnswer { laid }))
++    }
++}
++
++const _: () = assert!(PIECE.is_multiple_of(MARKED));
+diff --git a/worker/vmm/proto/virtax/vmm/vmm.proto b/worker/vmm/proto/virtax/vmm/vmm.proto
+index 4d44ea3..f9dfe40 100644
+--- a/worker/vmm/proto/virtax/vmm/vmm.proto
++++ b/worker/vmm/proto/virtax/vmm/vmm.proto
+@@ -28,6 +28,104 @@ service Vmm {
+   rpc Telemetry(TelemetryRequest) returns (stream TelemetryBatch);
+ }
+ 
++// Keeps a machine made from a point of another one the same as that one: the
++// copy is given what either wrote since they were last the same, and the
++// other's processors and devices, and goes on from there in the vmm it has. The
++// worker is not told: to it both machines run all along. A vmm without this
++// has only Vmm.
++service Twins {
++  // From here on what the machine writes is known, to its memory and to its
++  // disks. The machine is held still for it.
++  rpc Mark(MarkRequest) returns (Marked);
++  // Holds the copy still and tells what it has written since its mark. It
++  // goes on by itself when no Renew comes within ten seconds.
++  rpc Halt(HaltRequest) returns (Halted);
++  // Holds the machine still for as long as it takes to read its state, what
++  // it wrote since its mark, and what the copy did.
++  rpc Capture(CaptureRequest) returns (stream Captured);
++  // Has the halted copy go on as what was captured. Nothing of the copy is
++  // changed before all of that has come.
++  rpc Renew(stream Captured) returns (Renewed);
++}
++
++message Run {
++  uint64 at = 1;
++  uint64 size = 2;
++}
++
++message DiskRuns {
++  // The block, by its name in the machine.
++  string block = 1;
++  repeated Run runs = 2;
++}
++
++message MarkRequest {
++  // The machine was made from a point and was not marked before: what it
++  // wrote since it was made counts as well.
++  bool since_made = 1;
++}
++
++message Marked {
++  uint64 mark = 1;
++}
++
++message HaltRequest {
++  uint64 mark = 1;
++}
++
++message Halted {
++  repeated Run memory = 1;
++  repeated DiskRuns disks = 2;
++}
++
++message CaptureRequest {
++  uint64 mark = 1;
++  // Read besides what the machine itself wrote.
++  repeated Run memory = 2;
++  repeated DiskRuns disks = 3;
++  // More bytes than this are not captured: the machine goes on at once.
++  uint64 most = 4;
++}
++
++// The first message has the state, the last one says how much there was.
++message Captured {
++  message State {
++    bytes state = 1;
++    // What the machine writes from here on is known by this mark.
++    uint64 mark = 2;
++    // For how long the machine was held still, in microseconds.
++    uint64 still_us = 3;
++    // Set by who hands it on: the copy is to be paused on it, not to run.
++    bool paused = 4;
++  }
++  // Several runs, one after the other in `data`, except those that are all
++  // zeros, which are only named.
++  message Piece {
++    // The block; empty for the machine's memory.
++    string block = 1;
++    repeated Run runs = 2;
++    bytes data = 3;
++    repeated Run zeros = 4;
++  }
++  message End {
++    uint64 pieces = 1;
++  }
++  oneof is {
++    State state = 1;
++    Piece piece = 2;
++    End end = 3;
++  }
++}
++
++message Renewed {
++  // The copy's mark from here on.
++  uint64 mark = 1;
++  // How long it took to put the bytes in place, and how long until the copy
++  // ran on them, in microseconds.
++  uint64 laid_us = 2;
++  uint64 started_us = 3;
++}
++
+ message TelemetryRequest {
+   bool traces = 1;
+   bool logs = 2;
+diff --git a/worker/vmm/src/main.rs b/worker/vmm/src/main.rs
+index 02d5178..cf43985 100644
+--- a/worker/vmm/src/main.rs
++++ b/worker/vmm/src/main.rs
+@@ -7,7 +7,9 @@ use tonic::transport::Server;
+ use tower::Layer;
+ use virtax_program::telemetry::grpc::{GrpcServerLayer, GrpcTrust, orders_trace_mode};
+ use virtax_vmm::orders::Orders;
++use virtax_vmm::orders::twins::LARGEST;
+ use virtax_vmm::storage::Storage;
++use virtax_vmm::twins_server::TwinsServer;
+ use virtax_vmm::vmm_server::VmmServer;
+ use virtax_vmm::{CLOSING, ENDING, SHUTTING};
+ 
+@@ -105,9 +107,13 @@ async fn run(
+         })
+     };
+     let served = virtax_program::serve_unix(
+-        Server::builder().add_service(layer.layer(virtax_program::passed::CutIsFailure(
+-            VmmServer::new(orders.clone()),
+-        ))),
++        Server::builder()
++            .add_service(layer.layer(virtax_program::passed::CutIsFailure(VmmServer::new(
++                orders.clone(),
++            ))))
++            .add_service(layer.layer(virtax_program::passed::CutIsFailure(
++                TwinsServer::new(orders.clone()).max_decoding_message_size(LARGEST),
++            ))),
+         &flags.orders,
+         stop.clone(),
+     )
+diff --git a/worker/vmm/src/orders.rs b/worker/vmm/src/orders.rs
+index b818007..de06f16 100644
+--- a/worker/vmm/src/orders.rs
++++ b/worker/vmm/src/orders.rs
+@@ -24,6 +24,8 @@ use crate::vm::{
+     Backing, Beginning, Ending, NotRestored, Prepared, Room, Setup, Shape, Unresizable, Vm,
+ };
+ 
++pub mod twins;
++
+ const CONSOLE_BACKLOG: usize = 4096;
+ const TYPING_PAUSE: Duration = Duration::from_millis(2);
+ /// The longest a typing waits between tries while the machine takes none
+@@ -102,6 +104,8 @@ struct Shared {
+     storage: Storage,
+     assets: PathBuf,
+     holding: Mutex<Holding>,
++    /// Taken after `holding`, never before it.
++    marks: Mutex<twins::Marks>,
+     /// Told whenever a machine that ended itself is stopped, for what waits
+     /// for that without holding `holding`.
+     ended: std::sync::Condvar,
+@@ -639,6 +643,7 @@ impl Orders {
+                 storage,
+                 assets,
+                 holding: Mutex::new(holding),
++                marks: Mutex::default(),
+                 ended: std::sync::Condvar::new(),
+                 changes,
+                 out,
+@@ -748,6 +753,40 @@ impl Shared {
+         held: &mut Held,
+         state: Option<&Saved>,
+         paused: bool,
++    ) -> anyhow::Result<()> {
++        let state = match state {
++            Some(saved) => {
++                let decoding = std::time::Instant::now();
++                let state = crate::saved::decode(&saved.0)
++                    .map_err(|error| anyhow::anyhow!("the state cannot be read: {error}"))?;
++                tracing::info!(
++                    decoded_us = decoding.elapsed().as_micros(),
++                    bytes = saved.0.len(),
++                    "the machine's state is read"
++                );
++                Some(state)
++            }
++            None => None,
++        };
++        self.run_from(held, state.as_ref(), paused)
++    }
++
++    /// Has the machine `held` names go on from `state`, in the memory and on
++    /// the disks it has.
++    fn boot_from(
++        self: &Arc<Self>,
++        held: &mut Held,
++        state: &crate::proto::saved::State,
++        paused: bool,
++    ) -> anyhow::Result<()> {
++        self.run_from(held, Some(state), paused)
++    }
++
++    fn run_from(
++        self: &Arc<Self>,
++        held: &mut Held,
++        state: Option<&crate::proto::saved::State>,
++        paused: bool,
+     ) -> anyhow::Result<()> {
+         let named: Vec<&str> = held
+             .fittings
+@@ -782,19 +821,10 @@ impl Shared {
+         let start = if paused { Vm::start_paused } else { Vm::start };
+         let vm = match state {
+             None => start(setup, Beginning::Boot)?,
+-            Some(saved) => {
+-                let decoding = std::time::Instant::now();
+-                let state = crate::saved::decode(&saved.0)
+-                    .map_err(|error| anyhow::anyhow!("the state cannot be read: {error}"))?;
+-                tracing::info!(
+-                    assets_us = shown_us,
+-                    decoded_us = decoding.elapsed().as_micros(),
+-                    bytes = saved.0.len(),
+-                    "the machine's state is read"
+-                );
+-                let carried =
+-                    crate::vm::Differing::of(&held.machine, &state).carried(&held.machine);
+-                let vm = start(setup, Beginning::Carry(&state))?;
++            Some(state) => {
++                tracing::info!(assets_us = shown_us, "the machine's assets are had");
++                let carried = crate::vm::Differing::of(&held.machine, state).carried(&held.machine);
++                let vm = start(setup, Beginning::Carry(state))?;
+                 held.machine = carried;
+                 vm
+             }
+diff --git a/worker/vmm/src/orders/twins.rs b/worker/vmm/src/orders/twins.rs
+new file mode 100644
+index 0000000..c799591
+--- /dev/null
++++ b/worker/vmm/src/orders/twins.rs
+@@ -0,0 +1,855 @@
++//! Keeps a machine made from a point of another one the same as that one, in
++//! the vmm it has: see `Twins` in vmm.proto.
++
++use std::collections::BTreeMap;
++use std::sync::atomic::{AtomicU64, Ordering};
++use std::time::Instant;
++
++use virtax_host_module::{Control, MemoryLayerName, PAGE, Pages, RegionName};
++
++use super::{
++    Arc, Bytes, Duration, Held, Holding, Orders, Phase, Request, Response, SeenName,
++    Shared, Shown, Status, StreamExt, Streaming, Vm, cannot_save, cannot_start, ending,
++    lock, other_assets, proto, unoccupied, unseen, unshown, wrong_phase,
++};
++use crate::proto::captured::{End, Is, Piece, State};
++use crate::proto::twins_server;
++
++/// The most bytes one message of what was captured carries.
++const PIECE: u64 = 1 << 20;
++/// How many messages wait for who takes them.
++const AHEAD: usize = 16;
++/// How many threads copy a machine's memory at once.
++const COPYING: usize = 4;
++/// For how long a copy is held still for what does not come.
++const HALTED: Duration = Duration::from_secs(10);
++/// The most one message to this service may be: what names the runs of a
++/// large machine is long.
++pub const LARGEST: usize = 64 << 20;
++
++/// Runs of bytes, in order, none touching another.
++type Runs = Vec<(u64, u64)>;
++
++/// What a machine has written: to its memory, and to each of its blocks.
++#[derive(Debug, Default, Clone, PartialEq, Eq)]
++struct Wrote {
++    memory: Runs,
++    blocks: BTreeMap<String, Runs>,
++}
++
++impl Wrote {
++    fn and(self, other: Self) -> Self {
++        let mut blocks = self.blocks;
++        for (name, runs) in other.blocks {
++            let had = blocks.remove(&name).unwrap_or_default();
++            blocks.insert(name, both(had, runs));
++        }
++        Self {
++            memory: both(self.memory, other.memory),
++            blocks,
++        }
++    }
++
++    fn bytes(&self) -> u64 {
++        let of = |runs: &Runs| runs.iter().map(|(_, size)| size).sum::<u64>();
++        of(&self.memory) + self.blocks.values().map(of).sum::<u64>()
++    }
++
++    fn read(memory: &[proto::Run], disks: Vec<proto::DiskRuns>) -> Result<Self, Status> {
++        Ok(Self {
++            memory: runs(memory)?,
++            blocks: disks
++                .into_iter()
++                .map(|disk| Ok((disk.block, runs(&disk.runs)?)))
++                .collect::<Result<_, Status>>()?,
++        })
++    }
++}
++
++fn runs(told: &[proto::Run]) -> Result<Runs, Status> {
++    if told
++        .iter()
++        .any(|run| run.at.checked_add(run.size).is_none() || run.size == 0)
++    {
++        return Err(Status::invalid_argument("a run that is none"));
++    }
++    Ok(both(
++        Vec::new(),
++        told.iter().map(|run| (run.at, run.size)).collect(),
++    ))
++}
++
++fn told(runs: &[(u64, u64)]) -> Vec<proto::Run> {
++    runs.iter()
++        .map(|&(at, size)| proto::Run { at, size })
++        .collect()
++}
++
++/// All that is in either.
++fn both(mut one: Runs, other: Runs) -> Runs {
++    one.extend(other);
++    one.sort_unstable();
++    let mut all: Runs = Vec::with_capacity(one.len());
++    for (at, size) in one {
++        match all.last_mut() {
++            Some((from, long)) if at <= *from + *long => *long = (*long).max(at + size - *from),
++            _ => all.push((at, size)),
++        }
++    }
++    all
++}
++
++/// From when on what the machine writes is known.
++#[derive(Debug)]
++struct Mark {
++    number: u64,
++    /// The run of the machine the mark is of: one that restarted itself has
++    /// written what is not marked.
++    run: u64,
++    region: RegionName,
++    /// The region's own layer. A freeze gives it another, and a move, which
++    /// begins with one, takes the marks this counts on.
++    layer: MemoryLayerName,
++    /// The storage server's mark of each block's volume.
++    blocks: BTreeMap<String, u64>,
++    /// The mark before, and what was written from that to this one: told
++    /// again when it did not arrive.
++    before: Option<(u64, Wrote)>,
++}
++
++#[derive(Debug, Default)]
++pub(super) struct Marks {
++    mark: Option<Mark>,
++    /// Which hold of a halted copy stands.
++    halted: Option<u64>,
++}
++
++static HALTS: AtomicU64 = AtomicU64::new(1);
++
++fn number() -> u64 {
++    // Tells this vmm's marks from another's: those of a vmm that is gone
++    // stand for nothing.
++    let nanos = std::time::SystemTime::now()
++        .duration_since(std::time::UNIX_EPOCH)
++        .unwrap_or_default()
++        .as_nanos();
++    let own = u64::from(std::process::id()) << 40;
++    (u64::try_from(nanos).unwrap_or(u64::MAX) ^ own).max(1)
++}
++
++fn unknown(why: impl std::fmt::Display) -> Status {
++    Status::failed_precondition(format!("what the machine wrote since then is not known: {why}"))
++}
++
++fn module(error: impl std::fmt::Display) -> Status {
++    Status::unavailable(format!("the host module: {error}"))
++}
++
++/// The machine's memory, when it is one region of the host module's.
++fn region(control: &Control, held: &Held) -> Result<(RegionName, MemoryLayerName, u64), Status> {
++    let name = held
++        .fittings
++        .memory
++        .as_ref()
++        .ok_or_else(|| unknown("its memory is not the host module's"))?;
++    let all = control
++        .regions()
++        .map_err(module)?
++        .ok_or_else(|| unknown("the host module does not list its regions"))?;
++    let mut of = all
++        .into_iter()
++        .filter(|region| region.memory.as_ref() == Some(name));
++    match (of.next(), of.next()) {
++        (Some(region), None) => Ok((region.region, region.own, region.size.0)),
++        (None, _) => Err(unknown("the host module does not have its memory")),
++        _ => Err(unknown("its memory is of several regions")),
++    }
++}
++
++fn running(held: &Held) -> Result<&Vm, Status> {
++    if held.ending {
++        return Err(ending());
++    }
++    match (held.phase, &held.vm) {
++        (Phase::Running | Phase::Paused, Some(vm)) => Ok(vm),
++        _ => Err(wrong_phase(held.phase)),
++    }
++}
++
++/// Has a machine that runs held still, and nothing done to one paused. Whether
++/// it is to be let go again.
++fn hold(held: &Held) -> Result<bool, Status> {
++    let vm = running(held)?;
++    if held.phase == Phase::Paused {
++        return Ok(false);
++    }
++    if vm.pause() == crate::vm::vcpu::Paused::Ended {
++        let _ = vm.resume();
++        return Err(ending());
++    }
++    Ok(true)
++}
++
++fn let_go(held: &Held, was_running: bool) -> Result<(), Status> {
++    match &held.vm {
++        Some(vm) if was_running => vm.resume().map_err(|lost| super::blocks_lost(&lost)),
++        _ => Ok(()),
++    }
++}
++
++/// What the machine wrote since `mark`, and a new mark from here on. It is held
++/// still, and its disks are quiet.
++fn take(shared: &Shared, held: &Held, marks: &mut Marks, mark: u64) -> Result<Wrote, Status> {
++    let control = Control::open().map_err(module)?;
++    let (name, own, size) = region(&control, held)?;
++    let stands = marks
++        .mark
++        .take()
++        .ok_or_else(|| unknown("it was never marked"))?;
++    let earlier = match &stands.before {
++        _ if stands.number == mark => Wrote::default(),
++        Some((before, wrote)) if *before == mark => wrote.clone(),
++        _ => {
++            marks.mark = Some(stands);
++            return Err(unknown("it was marked anew"));
++        }
++    };
++    if stands.run != held.run || stands.region != name || stands.layer != own {
++        return Err(unknown("it restarted, or a point was taken of it"));
++    }
++    let memory = control
++        .written(&name, Bytes(size))
++        .map_err(module)?
++        .map_err(module)?
++        .iter()
++        .map(|run| (run.from.0, run.size.0))
++        .collect();
++    let mut wrote = Wrote {
++        memory,
++        blocks: BTreeMap::new(),
++    };
++    let mut blocks = BTreeMap::new();
++    for block in held.machine.blocks.iter() {
++        let since = stands
++            .blocks
++            .get(block.name.as_str())
++            .ok_or_else(|| unknown(format!("the block {} is new", block.name)))?;
++        let (number, runs) = shared.storage.written(&block.volume, *since)?;
++        blocks.insert(block.name.to_string(), number);
++        wrote.blocks.insert(block.name.to_string(), runs);
++    }
++    let all = wrote.and(earlier);
++    marks.mark = Some(Mark {
++        number: number(),
++        run: held.run,
++        region: name,
++        layer: own,
++        blocks,
++        before: Some((mark, all.clone())),
++    });
++    Ok(all)
++}
++
++/// Marks a machine anew, whatever it has written before.
++fn begin(
++    shared: &Shared,
++    held: &Held,
++    marks: &mut Marks,
++    since_made: bool,
++) -> Result<u64, Status> {
++    let control = Control::open().map_err(module)?;
++    let (name, own, size) = region(&control, held)?;
++    marks.mark = None;
++    if !since_made {
++        control
++            .written(&name, Bytes(size))
++            .map_err(module)?
++            .map_err(module)?;
++    } else if held.boots != 1 {
++        return Err(unknown("it was started more than once"));
++    }
++    let mut blocks = BTreeMap::new();
++    for block in held.machine.blocks.iter() {
++        let number = match since_made {
++            true => shared.storage.marked(&block.volume)?,
++            false => shared.storage.written(&block.volume, 0)?.0,
++        };
++        blocks.insert(block.name.to_string(), number);
++    }
++    let number = number();
++    marks.mark = Some(Mark {
++        number,
++        run: held.run,
++        region: name,
++        layer: own,
++        blocks,
++        before: None,
++    });
++    Ok(number)
++}
++
++/// Cuts runs so that none is longer than a message carries.
++fn cut(runs: &[(u64, u64)]) -> Runs {
++    let mut all = Vec::with_capacity(runs.len());
++    for &(mut at, mut size) in runs {
++        while size > 0 {
++            let long = size.min(PIECE);
++            all.push((at, long));
++            at += long;
++            size -= long;
++        }
++    }
++    all
++}
++
++/// The bytes of a machine's memory at `runs`.
++fn read_memory(control: &Control, region: &RegionName, wanted: &Runs) -> Result<Vec<Piece>, Status> {
++    let cut = cut(wanted);
++    // Of as many bytes for each thread, not of as many runs.
++    let share = wanted.iter().map(|(_, size)| size).sum::<u64>() / COPYING as u64 + 1;
++    let mut parts: Vec<Runs> = vec![Vec::new()];
++    let mut filled = 0;
++    for run in cut {
++        if filled >= share {
++            parts.push(Vec::new());
++            filled = 0;
++        }
++        filled += run.1;
++        if let Some(part) = parts.last_mut() {
++            part.push(run);
++        }
++    }
++    std::thread::scope(|scope| {
++        let copying: Vec<_> = parts
++            .iter()
++            .map(|part| scope.spawn(move || copy(control, region, part)))
++            .collect();
++        let mut pieces = Vec::new();
++        for part in copying {
++            let part = part
++                .join()
++                .map_err(|_| Status::internal("a copying thread panicked"))?;
++            pieces.extend(part?);
++        }
++        Ok(pieces)
++    })
++}
++
++fn copy(control: &Control, region: &RegionName, wanted: &Runs) -> Result<Vec<Piece>, Status> {
++    let mut packing = Packing::of("");
++    let mut buffer = vec![0; PIECE as usize];
++    for &(at, size) in wanted {
++        let long = usize::try_from(size).map_err(module)?;
++        let zeros = control
++            .read(
++                region,
++                Pages {
++                    from: Bytes(at),
++                    size: Bytes(size),
++                },
++                &mut buffer[..long],
++            )
++            .map_err(module)?
++            .map_err(module)?;
++        let mut from = at;
++        for zero in &zeros {
++            packing.bytes(from, &buffer, at, zero.from.0);
++            packing.zeros(zero.from.0, zero.size.0);
++            from = zero.from.0 + zero.size.0;
++        }
++        packing.bytes(from, &buffer, at, at + size);
++    }
++    Ok(packing.done())
++}
++
++/// Puts runs together into messages of about [`PIECE`].
++struct Packing {
++    block: String,
++    piece: Piece,
++    done: Vec<Piece>,
++}
++
++impl Packing {
++    fn of(block: &str) -> Self {
++        Self {
++            block: block.to_owned(),
++            piece: Piece {
++                block: block.to_owned(),
++                ..Piece::default()
++            },
++            done: Vec::new(),
++        }
++    }
++
++    /// The bytes from `from` to `to`, of a buffer that begins at `base`.
++    fn bytes(&mut self, from: u64, buffer: &[u8], base: u64, to: u64) {
++        let (Ok(start), Ok(end)) = (usize::try_from(from - base), usize::try_from(to - base))
++        else {
++            return;
++        };
++        if start >= end {
++            return;
++        }
++        if self.piece.data.len() + (end - start) > PIECE as usize {
++            self.next();
++        }
++        self.piece.data.extend_from_slice(&buffer[start..end]);
++        match self.piece.runs.last_mut() {
++            Some(run) if run.at + run.size == from => run.size += to - from,
++            _ => self.piece.runs.push(proto::Run {
++                at: from,
++                size: to - from,
++            }),
++        }
++    }
++
++    fn zeros(&mut self, at: u64, size: u64) {
++        match self.piece.zeros.last_mut() {
++            Some(run) if run.at + run.size == at => run.size += size,
++            _ => self.piece.zeros.push(proto::Run { at, size }),
++        }
++        if self.piece.zeros.len() >= 1 << 16 {
++            self.next();
++        }
++    }
++
++    fn next(&mut self) {
++        let next = Piece {
++            block: self.block.clone(),
++            data: Vec::with_capacity(PIECE as usize),
++            ..Piece::default()
++        };
++        let full = std::mem::replace(&mut self.piece, next);
++        if !(full.runs.is_empty() && full.zeros.is_empty()) {
++            self.done.push(full);
++        }
++    }
++
++    fn done(mut self) -> Vec<Piece> {
++        self.next();
++        self.done
++    }
++}
++
++/// The machine's state, its assets named, as a save answers it.
++fn state_of(shared: &Shared, held: &mut Held) -> Result<Vec<u8>, Status> {
++    let vm = running(held)?;
++    let mut state = vm
++        .save()
++        .map_err(|error| cannot_save(format!("{error:#}")))?;
++    if let Some(shown) = held.shown(&shared.assets).map_err(unshown)? {
++        let (name, _) = shown.seen(&shared.assets).map_err(unseen)?;
++        state.assets = name.to_string();
++    }
++    Ok(crate::saved::encode(&state))
++}
++
++struct Taken {
++    state: State,
++    pieces: Vec<Piece>,
++}
++
++fn capture(
++    shared: &Shared,
++    held: &mut Held,
++    marks: &mut Marks,
++    request: proto::CaptureRequest,
++) -> Result<Taken, Status> {
++    let asked = Wrote::read(&request.memory, request.disks)?;
++    let mut steps = Vec::new();
++    let began = Instant::now();
++    let was_running = hold(held)?;
++    steps.push(("held", began.elapsed()));
++    let taking = || {
++        let state = state_of(shared, held)?;
++        steps.push(("state", began.elapsed()));
++        let wrote = take(shared, held, marks, request.mark)?.and(asked);
++        let bytes = wrote.bytes();
++        steps.push(("marks", began.elapsed()));
++        if request.most != 0 && bytes > request.most {
++            return Err(Status::resource_exhausted(format!(
++                "{bytes} bytes were written, more than {}",
++                request.most
++            )));
++        }
++        let mark = marks
++            .mark
++            .as_ref()
++            .ok_or_else(|| Status::internal("no mark"))?;
++        let control = Control::open().map_err(module)?;
++        let mut pieces = read_memory(&control, &mark.region, &wrote.memory)?;
++        steps.push(("memory", began.elapsed()));
++        for block in held.machine.blocks.iter() {
++            let Some(runs) = wrote.blocks.get(block.name.as_str()) else {
++                continue;
++            };
++            let mut packing = Packing::of(block.name.as_str());
++            shared.storage.read(&block.volume, runs, |at, data, zeros| {
++                packing.bytes(at, data, at, at + data.len() as u64);
++                if zeros > 0 {
++                    packing.zeros(at, zeros);
++                }
++            })?;
++            pieces.extend(packing.done());
++        }
++        steps.push(("disks", began.elapsed()));
++        Ok((state, mark.number, bytes, pieces))
++    };
++    let taken = taking();
++    let_go(held, was_running)?;
++    let still = began.elapsed();
++    let (state, mark, bytes, pieces) = taken?;
++    tracing::info!(machine = %held.machine.id, bytes, pieces = pieces.len(), still_us = still.as_micros(), steps = ?steps, "what the machine wrote is captured for its copy");
++    Ok(Taken {
++        state: State {
++            state,
++            mark,
++            still_us: u64::try_from(still.as_micros()).unwrap_or(u64::MAX),
++            paused: false,
++        },
++        pieces,
++    })
++}
++
++/// Puts the captured bytes in place of what the copy has there. No vmm runs
++/// the copy meanwhile.
++fn lay(shared: &Shared, held: &Held, pieces: &[Piece]) -> Result<(), Status> {
++    let control = Control::open().map_err(module)?;
++    let (region, _, size) = region(&control, held)?;
++    let memory: Vec<&Piece> = pieces.iter().filter(|piece| piece.block.is_empty()).collect();
++    let next = std::sync::atomic::AtomicUsize::new(0);
++    std::thread::scope(|scope| {
++        let laying: Vec<_> = (0..COPYING.min(memory.len()))
++            .map(|_| {
++                scope.spawn(|| -> Result<(), Status> {
++                    while let Some(piece) = memory.get(next.fetch_add(1, Ordering::Relaxed)) {
++                        lay_memory(&control, &region, size, piece)?;
++                    }
++                    Ok(())
++                })
++            })
++            .collect();
++        let mut done = Ok(());
++        for block in held.machine.blocks.iter() {
++            let of = pieces.iter().filter(|p| p.block == block.name.as_str());
++            done = done.and(shared.storage.lay(&block.volume, of));
++        }
++        for part in laying {
++            let part = part
++                .join()
++                .map_err(|_| Status::internal("a laying thread panicked"));
++            done = done.and(part.and_then(|part| part));
++        }
++        done
++    })
++}
++
++fn lay_memory(
++    control: &Control,
++    region: &RegionName,
++    size: u64,
++    piece: &Piece,
++) -> Result<(), Status> {
++    let mut from = 0;
++    for run in &piece.runs {
++        let bytes = &piece.data[from..from + usize::try_from(run.size).map_err(module)?];
++        from += bytes.len();
++        control
++            .write(region, Bytes(run.at), bytes)
++            .map_err(module)?
++            .map_err(module)?;
++    }
++    for run in &piece.zeros {
++        debug_assert!(run.at + run.size <= size);
++        control
++            .write_zeros(
++                region,
++                Pages {
++                    from: Bytes(run.at),
++                    size: Bytes(run.size),
++                },
++            )
++            .map_err(module)?
++            .map_err(module)?;
++    }
++    Ok(())
++}
++
++/// What has come, once all of it has: nothing else may be put in place.
++struct Come {
++    state: crate::proto::saved::State,
++    paused: bool,
++    pieces: Vec<Piece>,
++}
++
++async fn come(mut messages: Streaming<proto::Captured>) -> Result<Come, Status> {
++    let mut state = None;
++    let mut paused = false;
++    let mut pieces: Vec<Piece> = Vec::new();
++    while let Some(message) = messages.next().await {
++        match message?.is {
++            Some(Is::State(is)) => {
++                paused = is.paused;
++                state = Some(is.state);
++            }
++            Some(Is::Piece(piece)) => {
++                let long = piece.runs.iter().try_fold(0u64, |sum, run| {
++                    let aligned = run.at.is_multiple_of(512) && run.size.is_multiple_of(512);
++                    let paged = !piece.block.is_empty()
++                        || (run.at.is_multiple_of(PAGE) && run.size.is_multiple_of(PAGE));
++                    (aligned && paged).then(|| sum.checked_add(run.size)).flatten()
++                });
++                if long != Some(piece.data.len() as u64) {
++                    return Err(Status::invalid_argument("a piece not as long as its runs"));
++                }
++                pieces.push(piece);
++            }
++            Some(Is::End(end)) => {
++                if end.pieces != pieces.len() as u64 {
++                    return Err(Status::data_loss("some of what was captured is missing"));
++                }
++                let state = state.ok_or_else(|| Status::data_loss("there is no state"))?;
++                let state = crate::saved::decode(&state)
++                    .map_err(|error| cannot_start(format!("the state cannot be read: {error}")))?;
++                return Ok(Come {
++                    state,
++                    paused,
++                    pieces,
++                });
++            }
++            None => {}
++        }
++    }
++    Err(Status::data_loss("what was captured did not come whole"))
++}
++
++/// Has the copy go on as what has come.
++fn renew(
++    shared: &Arc<Shared>,
++    held: &mut Held,
++    marks: &mut Marks,
++    come: Come,
++) -> Result<proto::Renewed, Status> {
++    running(held)?;
++    if marks.halted.is_none() {
++        return Err(Status::failed_precondition("the copy is not halted"));
++    }
++    if let Ok(taken) = come.state.assets.parse::<SeenName>() {
++        let own = held.assets.as_ref().map(Shown::name);
++        if own != Some(&taken) {
++            return Err(other_assets(&taken, own));
++        }
++    }
++    let began = Instant::now();
++    marks.halted = None;
++    marks.mark = None;
++    // From here on there is no copy until the new one runs.
++    held.vm = None;
++    let ended = began.elapsed();
++    let mut going = || {
++        lay(shared, held, &come.pieces)?;
++        // What was just laid is what the other one has.
++        let number = begin(shared, held, marks, false)?;
++        let laid = began.elapsed();
++        // It counts as a boot: the worker then tells init, which has the other
++        // machine's name and address now, everything of this one again.
++        shared
++            .boot_from(held, &come.state, come.paused)
++            .map_err(|error| cannot_start(format!("{error:#}")))?;
++        if let Some(mark) = &mut marks.mark {
++            mark.run = held.run;
++        }
++        Ok((number, laid))
++    };
++    match going() {
++        Ok((mark, laid)) => {
++            held.phase = match come.paused {
++                true => Phase::Paused,
++                false => Phase::Running,
++            };
++            let started = began.elapsed();
++            tracing::info!(machine = %held.machine.id, pieces = come.pieces.len(), ended_us = ended.as_micros(), laid_us = laid.as_micros(), started_us = started.as_micros(), "the copy goes on as the machine it is of");
++            Ok(proto::Renewed {
++                mark,
++                laid_us: u64::try_from(laid.as_micros()).unwrap_or(u64::MAX),
++                started_us: u64::try_from(started.as_micros()).unwrap_or(u64::MAX),
++            })
++        }
++        Err(status) => {
++            tracing::error!(machine = %held.machine.id, %status, "the copy is not whole and is stopped");
++            marks.mark = None;
++            held.phase = Phase::Stopped;
++            held.why_ended = Some(String::from("it was not made the same as its original again"));
++            held.faulted = true;
++            Err(status)
++        }
++    }
++}
++
++impl Orders {
++    /// Does `work` on the machine this vmm has, and on its marks.
++    async fn on_marks<T: Send + 'static>(
++        &self,
++        work: impl FnOnce(&Arc<Shared>, &mut Held, &mut Marks) -> Result<T, Status> + Send + 'static,
++    ) -> Result<T, Status> {
++        let runtime = tokio::runtime::Handle::current();
++        self.blocking(move |shared| {
++            let _entered = runtime.enter();
++            let mut holding = lock(&shared.holding);
++            let Holding::Busy(held) = &mut *holding else {
++                return Err(unoccupied());
++            };
++            let mut marks = lock(&shared.marks);
++            let done = work(shared, held, &mut marks);
++            drop(marks);
++            shared.publish(&holding);
++            done
++        })
++        .await
++    }
++}
++
++#[tonic::async_trait]
++impl twins_server::Twins for Orders {
++    async fn mark(
++        &self,
++        request: Request<proto::MarkRequest>,
++    ) -> Result<Response<proto::Marked>, Status> {
++        let since_made = request.into_inner().since_made;
++        self.on_marks(move |shared, held, marks| {
++            let was_running = hold(held)?;
++            let begun = begin(shared, held, marks, since_made);
++            let_go(held, was_running)?;
++            Ok(Response::new(proto::Marked { mark: begun? }))
++        })
++        .await
++    }
++
++    async fn halt(
++        &self,
++        request: Request<proto::HaltRequest>,
++    ) -> Result<Response<proto::Halted>, Status> {
++        let mark = request.into_inner().mark;
++        let hold_number = HALTS.fetch_add(1, Ordering::Relaxed);
++        let wrote = self
++            .on_marks(move |shared, held, marks| {
++                if held.phase != Phase::Running {
++                    return Err(wrong_phase(held.phase));
++                }
++                hold(held)?;
++                // Its state is not wanted, but taking it has its disks quiet.
++                let quiet = state_of(shared, held);
++                match quiet.and_then(|_| take(shared, held, marks, mark)) {
++                    Ok(wrote) => {
++                        marks.halted = Some(hold_number);
++                        Ok(wrote)
++                    }
++                    Err(status) => {
++                        let_go(held, true)?;
++                        Err(status)
++                    }
++                }
++            })
++            .await?;
++        let orders = self.clone();
++        tokio::spawn(async move {
++            tokio::time::sleep(HALTED).await;
++            let _ = orders
++                .on_marks(move |_, held, marks| {
++                    if marks.halted == Some(hold_number) {
++                        marks.halted = None;
++                        tracing::warn!(machine = %held.machine.id, "nothing came for the halted copy: it goes on as it was");
++                        let_go(held, true)?;
++                    }
++                    Ok(())
++                })
++                .await;
++        });
++        Ok(Response::new(proto::Halted {
++            memory: told(&wrote.memory),
++            disks: wrote
++                .blocks
++                .iter()
++                .map(|(block, runs)| proto::DiskRuns {
++                    block: block.clone(),
++                    runs: told(runs),
++                })
++                .collect(),
++        }))
++    }
++
++    async fn capture(
++        &self,
++        request: Request<proto::CaptureRequest>,
++    ) -> Result<Response<super::Answers<proto::Captured>>, Status> {
++        let request = request.into_inner();
++        let taken = self
++            .on_marks(move |shared, held, marks| capture(shared, held, marks, request))
++            .await?;
++        let (give, going) = tokio::sync::mpsc::channel(AHEAD);
++        tokio::spawn(async move {
++            let end = End {
++                pieces: taken.pieces.len() as u64,
++            };
++            let all = std::iter::once(Is::State(taken.state))
++                .chain(taken.pieces.into_iter().map(Is::Piece))
++                .chain(std::iter::once(Is::End(end)));
++            for is in all {
++                if give.send(Ok(proto::Captured { is: Some(is) })).await.is_err() {
++                    return;
++                }
++            }
++        });
++        Ok(Response::new(Box::pin(
++            tokio_stream::wrappers::ReceiverStream::new(going),
++        )))
++    }
++
++    async fn renew(
++        &self,
++        request: Request<Streaming<proto::Captured>>,
++    ) -> Result<Response<proto::Renewed>, Status> {
++        let come = come(request.into_inner()).await?;
++        self.on_marks(move |shared, held, marks| renew(shared, held, marks, come))
++            .await
++            .map(Response::new)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn runs_put_together_are_in_order_and_touch_none() {
++        let all = both(vec![(0, 10), (30, 10)], vec![(10, 5), (35, 20), (100, 1)]);
++        assert_eq!(all, [(0, 15), (30, 25), (100, 1)]);
++        assert_eq!(both(vec![(0, 100)], vec![(10, 5)]), [(0, 100)]);
++    }
++
++    #[test]
++    fn packing_keeps_every_byte_in_its_place() {
++        let bytes: Vec<u8> = (0..3 * PIECE).map(|at| (at / 7) as u8).collect();
++        let mut packing = Packing::of("boot");
++        for (at, size) in cut(&[(PAGE, 2 * PIECE + PAGE)]) {
++            let from = at as usize;
++            packing.bytes(at, &bytes[from..], at, at + size);
++        }
++        packing.zeros(3 * PIECE, PAGE);
++        let mut read = vec![0; bytes.len()];
++        for piece in packing.done() {
++            assert!(piece.data.len() <= PIECE as usize);
++            assert_eq!(piece.block, "boot");
++            let mut from = 0;
++            for run in &piece.runs {
++                let (at, long) = (run.at as usize, run.size as usize);
++                read[at..at + long].copy_from_slice(&piece.data[from..from + long]);
++                from += long;
++            }
++            assert_eq!(from, piece.data.len());
++        }
++        let (from, to) = (PAGE as usize, (2 * PIECE + 2 * PAGE) as usize);
++        assert!(read[from..to] == bytes[from..to]);
++        assert!(read[..from].iter().chain(&read[to..]).all(|byte| *byte == 0));
++    }
++}
+diff --git a/worker/vmm/src/storage.rs b/worker/vmm/src/storage.rs
+index 6ab082a..5d4aac1 100644
+--- a/worker/vmm/src/storage.rs
++++ b/worker/vmm/src/storage.rs
+@@ -9,6 +9,7 @@ use tracing::Instrument;
+ use virtax_machine::{BlockName, MachineId, VolumeName};
+ use virtax_program::telemetry::grpc::{GrpcClientService, always_traced, traced_channel};
+ use virtax_storage::storage_client::StorageClient;
++use virtax_storage::twins_client::TwinsClient;
+ use virtax_storage::{AttachRequest, DetachRequest};
+ 
+ /// The longest a vmm waits for the storage server to answer that it let a
+@@ -24,6 +25,7 @@ pub const ATTACH_BOUND: Duration = Duration::from_secs(10);
+ #[derive(Clone)]
+ pub struct Storage {
+     client: StorageClient<GrpcClientService<Channel>>,
++    twins: TwinsClient<GrpcClientService<Channel>>,
+     vhost: PathBuf,
+     runtime: Handle,
+     detach_bound: Duration,
+@@ -80,6 +82,21 @@ impl Lease {
+     }
+ }
+ 
++/// The longest a machine is held still for its storage server.
++const TWINS_BOUND: Duration = Duration::from_secs(5);
++
++async fn bounded<T>(
++    asked: impl Future<Output = Result<T, tonic::Status>>,
++) -> Result<T, tonic::Status> {
++    tokio::time::timeout(TWINS_BOUND, asked)
++        .await
++        .unwrap_or_else(|_| {
++            Err(tonic::Status::deadline_exceeded(
++                "the storage server does not answer",
++            ))
++        })
++}
++
+ fn wait<F>(runtime: &Handle, future: F) -> F::Output
+ where
+     F: Future + Send,
+@@ -100,16 +117,17 @@ impl Storage {
+             || PathBuf::from("vhost"),
+             |directory| directory.join("vhost"),
+         );
+-        let client = {
++        let channel = {
+             let _entered = runtime.enter();
+-            StorageClient::new(traced_channel(
++            traced_channel(
+                 virtax_program::unix_channel(blocks),
+                 virtax_storage::METHODS,
+                 always_traced,
+-            ))
++            )
+         };
+         Self {
+-            client,
++            client: StorageClient::new(channel.clone()),
++            twins: TwinsClient::new(channel).max_decoding_message_size(crate::orders::twins::LARGEST),
+             vhost,
+             runtime,
+             detach_bound: DETACH_BOUND,
+@@ -141,6 +159,106 @@ impl Storage {
+         self
+     }
+ 
++    /// The runs of bytes written to `volume` since the mark `since`, and the
++    /// mark from here on.
++    pub fn written(
++        &self,
++        volume: &VolumeName,
++        since: u64,
++    ) -> Result<(u64, Vec<(u64, u64)>), tonic::Status> {
++        self.ask_written(volume, since, false)
++    }
++
++    /// The mark that stands since `volume` was made.
++    pub fn marked(&self, volume: &VolumeName) -> Result<u64, tonic::Status> {
++        self.ask_written(volume, 0, true).map(|(mark, _)| mark)
++    }
++
++    fn ask_written(
++        &self,
++        volume: &VolumeName,
++        since: u64,
++        only_mark: bool,
++    ) -> Result<(u64, Vec<(u64, u64)>), tonic::Status> {
++        let mut client = self.twins.clone();
++        let request = virtax_storage::WrittenRequest {
++            volume: volume.to_string(),
++            since,
++            only_mark,
++        };
++        let answer = wait(&self.runtime, bounded(async move { client.written(request).await }))?;
++        let answer = answer.into_inner();
++        let runs = answer.written.iter().map(|run| (run.at, run.size));
++        Ok((answer.mark, runs.collect()))
++    }
++
++    /// Gives `each` the bytes of `volume` at `runs`: where they are, and what
++    /// they are or how many are zeros.
++    pub fn read(
++        &self,
++        volume: &VolumeName,
++        runs: &[(u64, u64)],
++        mut each: impl FnMut(u64, &[u8], u64) + Send,
++    ) -> Result<(), tonic::Status> {
++        if runs.is_empty() {
++            return Ok(());
++        }
++        let mut client = self.twins.clone();
++        let request = virtax_storage::ReadRequest {
++            volume: volume.to_string(),
++            extents: runs
++                .iter()
++                .map(|&(at, size)| virtax_storage::Extent { at, size })
++                .collect(),
++        };
++        wait(
++            &self.runtime,
++            bounded(async move {
++                let mut pieces = client.read(request).await?.into_inner();
++                while let Some(piece) = pieces.message().await? {
++                    each(piece.at, &piece.data, piece.zeros);
++                }
++                Ok(())
++            }),
++        )
++    }
++
++    /// Writes what is captured of a block into `volume`, which no machine has.
++    pub fn lay<'a>(
++        &self,
++        volume: &VolumeName,
++        pieces: impl Iterator<Item = &'a crate::proto::captured::Piece>,
++    ) -> Result<(), tonic::Status> {
++        let mut all = Vec::new();
++        for piece in pieces {
++            let mut from = 0;
++            for run in &piece.runs {
++                let long = usize::try_from(run.size).unwrap_or(usize::MAX);
++                all.push(virtax_storage::LayRequest {
++                    volume: volume.to_string(),
++                    at: run.at,
++                    data: piece.data[from..from + long].to_vec(),
++                    zeros: 0,
++                });
++                from += long;
++            }
++            all.extend(piece.zeros.iter().map(|run| virtax_storage::LayRequest {
++                volume: volume.to_string(),
++                at: run.at,
++                data: Vec::new(),
++                zeros: run.size,
++            }));
++        }
++        if all.is_empty() {
++            return Ok(());
++        }
++        let mut client = self.twins.clone();
++        wait(
++            &self.runtime,
++            bounded(async move { client.lay(tokio_stream::iter(all)).await.map(drop) }),
++        )
++    }
++
+     pub fn attach(&self, volume: &VolumeName, block: &BlockName) -> Result<Lease, Refused> {
+         let mut client = self.client.clone();
+         let request = AttachRequest {

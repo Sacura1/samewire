@@ -1,0 +1,128 @@
+// What of virtax's vmm.proto Samewire uses, as patched by virtax/twins.patch.
+// Fields and numbers are those there.
+syntax = "proto3";
+
+package virtax.vmm;
+
+option go_package = "github.com/Sacura1/samewire/internal/twin";
+
+service Vmm {
+  rpc Holding(HoldingRequest) returns (HoldingAnswer);
+}
+
+message HoldingRequest {}
+
+message HoldingAnswer {
+  oneof holding {
+    Spare spare = 1;
+    Busy busy = 2;
+  }
+}
+
+message Spare {}
+
+message Busy {
+  Machine holding = 1;
+}
+
+message Machine {
+  string id = 1;
+}
+
+// Keeps a machine made from a point of another one the same as that one: the
+// copy is given what either wrote since they were last the same, and the
+// other's processors and devices, and goes on from there in the vmm it has. The
+// worker is not told: to it both machines run all along. A vmm without this
+// has only Vmm.
+service Twins {
+  // From here on what the machine writes is known, to its memory and to its
+  // disks. The machine is held still for it.
+  rpc Mark(MarkRequest) returns (Marked);
+  // Holds the copy still and tells what it has written since its mark. It
+  // goes on by itself when no Renew comes within ten seconds.
+  rpc Halt(HaltRequest) returns (Halted);
+  // Holds the machine still for as long as it takes to read its state, what
+  // it wrote since its mark, and what the copy did.
+  rpc Capture(CaptureRequest) returns (stream Captured);
+  // Has the halted copy go on as what was captured. Nothing of the copy is
+  // changed before all of that has come.
+  rpc Renew(stream Captured) returns (Renewed);
+}
+
+message Run {
+  uint64 at = 1;
+  uint64 size = 2;
+}
+
+message DiskRuns {
+  // The block, by its name in the machine.
+  string block = 1;
+  repeated Run runs = 2;
+}
+
+message MarkRequest {
+  // The machine was made from a point and was not marked before: what it
+  // wrote since it was made counts as well.
+  bool since_made = 1;
+}
+
+message Marked {
+  uint64 mark = 1;
+}
+
+message HaltRequest {
+  uint64 mark = 1;
+}
+
+message Halted {
+  repeated Run memory = 1;
+  repeated DiskRuns disks = 2;
+}
+
+message CaptureRequest {
+  uint64 mark = 1;
+  // Read besides what the machine itself wrote.
+  repeated Run memory = 2;
+  repeated DiskRuns disks = 3;
+  // More bytes than this are not captured: the machine goes on at once.
+  uint64 most = 4;
+}
+
+// The first message has the state, the last one says how much there was.
+message Captured {
+  message State {
+    bytes state = 1;
+    // What the machine writes from here on is known by this mark.
+    uint64 mark = 2;
+    // For how long the machine was held still, in microseconds.
+    uint64 still_us = 3;
+    // Set by who hands it on: the copy is to be paused on it, not to run.
+    bool paused = 4;
+  }
+  // Several runs, one after the other in `data`, except those that are all
+  // zeros, which are only named.
+  message Piece {
+    // The block; empty for the machine's memory.
+    string block = 1;
+    repeated Run runs = 2;
+    bytes data = 3;
+    repeated Run zeros = 4;
+  }
+  message End {
+    uint64 pieces = 1;
+  }
+  oneof is {
+    State state = 1;
+    Piece piece = 2;
+    End end = 3;
+  }
+}
+
+message Renewed {
+  // The copy's mark from here on.
+  uint64 mark = 1;
+  // How long it took to put the bytes in place, and how long until the copy
+  // ran on them, in microseconds.
+  uint64 laid_us = 2;
+  uint64 started_us = 3;
+}
