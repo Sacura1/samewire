@@ -1129,7 +1129,12 @@ func TestOpensAsThePairBegins(t *testing.T) {
 // worker may hear the standby first, and can use what it says only once it has
 // heard the active one too: were it not asked then, the client would hear of
 // nothing before it says the same once more, which may be many seconds later.
-func TestStandbyIsMet(t *testing.T) {
+func TestStandbyIsMet(t *testing.T) { standbyIsMet(t, false) }
+
+// The numbers of the machine it was copied from are given up for its own.
+func TestCopiedNumbersAreReplaced(t *testing.T) { standbyIsMet(t, true) }
+
+func standbyIsMet(t *testing.T, copied bool) {
 	w, c, p, s := setup(t, 2, 0, 0, 1)
 	go serve(p.listen(t, ":80"), nil)
 	go serve(s.listen(t, ":80"), nil)
@@ -1145,7 +1150,12 @@ func TestStandbyIsMet(t *testing.T) {
 	w.must(s.on.engine.Flows.Delete(of))
 	own := of
 	own.Machine = uint32(s.address)
+	var numbers Skew
+	w.must(s.on.engine.Skews.Lookup(own, &numbers))
 	w.must(s.on.engine.Skews.Delete(own))
+	if copied {
+		w.must(s.on.engine.Skews.Put(own, Skew{Seq: numbers.Seq + 1000, Is: SkewCopied}))
+	}
 	// The client says a byte again that both have: each answers how far it is.
 	from, to, theirs, gateway := c.address.Bytes(), address(theVIP).Bytes(), c.address.Hardware(), address(theGateway).Hardware()
 	frame := append(append(gateway[:], theirs[:]...), 0x08, 0x00, 0x45, 0, 0, 40, 0, 0, 0x40, 0, 64, 6, 0, 0)
@@ -1185,6 +1195,9 @@ func TestStandbyIsMet(t *testing.T) {
 	}
 	if flow.Side[0].Is&1 == 0 || flow.Side[1].Is&1 == 0 {
 		t.Errorf("known after one question: the active one %v, the standby %v", flow.Side[0].Is&1 != 0, flow.Side[1].Is&1 != 0)
+	}
+	if err := s.on.engine.Skews.Lookup(own, &numbers); err != nil || numbers.Is&SkewCopied != 0 {
+		t.Errorf("the standby's numbers are %+v, %v", numbers, err)
 	}
 }
 
@@ -1317,6 +1330,37 @@ func TestActiveAsks(t *testing.T) {
 	w.must(<-answered)
 	for range 20 {
 		w.must(is.ask(3000, 9000))
+	}
+}
+
+// The numbers of the machine a standby was copied from are for a connection it
+// is not known on, and not for one on which the two differ or that is new.
+func TestCopiedNumbersAreGiven(t *testing.T) {
+	w, _, p, s := setup(t, 2, 0, 0, 1)
+	keeper, giver := s.on, p.on
+	made := w.pairNow(keeper).Made
+	for i, is := range []struct {
+		flow  uint32
+		made  uint64
+		taken bool
+	}{{0, 0, true}, {FlowClient, made, true}, {FlowApart, made, false}, {FlowOpened, made, false}, {FlowApart, made + 1, true}} {
+		of := FlowKey{Network: pairKey.Network, Address: pairKey.Address, Client: 7, Port: 8, ClientPort: uint16(100 + i)}
+		if is.flow != 0 {
+			w.must(keeper.engine.Flows.Put(of, Flow{Made: is.made, Is: is.flow, Seen: monotonic()}))
+		}
+		of.Machine = uint32(s.address)
+		var got Skew
+		taken := false
+		for range 20 {
+			w.must(in(giver.space, func() error { return giver.engine.Give(of, Skew{Seq: 1, Is: SkewCopied}) }))
+			time.Sleep(50 * time.Millisecond)
+			if taken = keeper.engine.Skews.Lookup(of, &got) == nil; taken {
+				break
+			}
+		}
+		if taken != is.taken {
+			t.Errorf("flow %d of pair %d: taken is %v", is.flow, is.made, taken)
+		}
 	}
 }
 

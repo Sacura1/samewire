@@ -114,6 +114,8 @@ type Daemon struct {
 	here     map[virtax.Address]bool      // the machines that were here at the last look
 	moved    map[virtax.Address]time.Time // those that went to another worker, and when
 
+	tooSlow map[string]slowness // the workers on which a copy did not run in time
+
 	labelling sync.Mutex // held while this daemon changes labels
 }
 
@@ -133,7 +135,7 @@ func Run(ctx context.Context, settings Settings, log *slog.Logger) error {
 		settings: settings, log: log,
 		policies: map[uint64]policy.Policy{}, problems: map[string]string{},
 		watchers: map[chan Happening]struct{}{}, asleep: map[virtax.Address][]virtax.Address{}, refresh: make(chan chan error),
-		hurry: make(chan struct{}, 1), standbys: map[holding]*standbyState{}, leaving: map[uint64]time.Time{}, moved: map[virtax.Address]time.Time{},
+		hurry: make(chan struct{}, 1), standbys: map[holding]*standbyState{}, leaving: map[uint64]time.Time{}, moved: map[virtax.Address]time.Time{}, tooSlow: map[string]slowness{},
 	}
 	wire, err := openWire()
 	if err != nil {

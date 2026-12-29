@@ -1,8 +1,9 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0
 # Kills whatever machine has the address, KILLS times in a row, while the same
-# fifteen connections are at work all along, LATER of them (4) opened once there
-# is a standby. Every answer on one is a digest of all that was ever said on it,
+# seventeen connections are open all along, LATER + 2 of them (6) opened once there
+# is a standby. On two something is said only every 20 and 45 seconds, so machines
+# come and go without having heard a word on them. Every answer on one is a digest of all that was ever said on it,
 # so nothing can be lost, doubled or changed unseen. With THERE, the name of
 # another worker, the client runs on that; THERE_SSH is how ssh reaches it.
 . "$(dirname "$0")/lib.sh"
@@ -31,6 +32,7 @@ is_covered() { [ "$(apart)" = 0 ] && is_ready; }
 $S standby "$(net a)" $vip || no "no standby"
 until_ok 90 is_ready || no "no standby is ready" "$(now)"
 ask later ${LATER:-4} $lasts 1000 1000 &
+for each in 20 45; do in_machine c1 sh -c "nohup python3 -c '$(cat "$here/client.py")' $vip quiet$each $each >/dev/null 2>&1 &"; done
 sleep 2
 
 section "$kills kills, with virtax $(vx version | cut -d' ' -f2 | tr -d ,) and $(sudo samewire doctor | grep -o 'version .*')"
@@ -64,5 +66,11 @@ in_machine c1 grep -q ENDED /talk && no "the talk ended" "$(in_machine c1 tail -
 in_machine c1 cat /talk | tr -d '\r' > "$state/talk"
 awk '$1 != NR || $3 != $1 || $4 != $1 || NF != 4' "$state/talk" > "$state/wrong"
 [ -s "$state/wrong" ] && no "not every number had its own answer" "$(head -n 5 "$state/wrong")" || ok "and each of its $(wc -l < "$state/talk") numbers had its own answer"
+in_machine c1 touch /now; sleep 5
+for each in 20 45; do
+  in_machine c1 cat /quiet$each | tr -d '\r' > "$state/quiet"
+  [ -s "$state/quiet" ] && [ "$(wc -l < "$state/quiet")" -gt 1 ] && ! grep -q ENDED "$state/quiet" && [ -z "$(awk '$1 != NR || $3 != $1 || $4 != $1 || NF != 4' "$state/quiet")" ] &&
+    ok "one that says a number every $each seconds: $(tail -n 1 "$state/quiet")" || no "one that says a number every $each seconds" "$(tail -n 3 "$state/quiet")"
+done
 sort -n "$state/waited" | awk '{ all[NR] = $1 } END { printf "\n%d kills: median wait %.2f s, 95th percentile %.2f s, longest %.2f s\n", NR, all[int((NR + 1) / 2)], all[int(NR * 0.95 + 0.5)], all[NR] }'
 echo "${uncovered:-0} times a kill waited until every connection had a standby again"

@@ -43,6 +43,7 @@ is "no connection differs" "$differing" 0
 is "its programs never saw another hostname" "$(vx machine exec "$(holder_id "$(standby standby)")" -- sh -c 'hostname; cat /misnamed 2>/dev/null | wc -l' | tr -d '\r' | tr '\n' ' ')" "$run-srv 0 "
 
 section "Its machine dies in the middle of it"
+in_machine c1 sh -c "nohup python3 -c '$(cat "$here/client.py")' $vip quiet 999 >/dev/null 2>&1 &"
 ask c1 fresh 20 20 1000 5000 & fresh=$!; sleep 3
 first=$(address srv); second=$(standby standby)
 kill_machine "$(id srv)"
@@ -56,6 +57,8 @@ section "And that one dies too"
 [ "$(jobs -rp | wc -l)" = 3 ] && ok "while the first connections are at work" || no "the first connections are not at work" "$(jobs)"
 kill_machine "$(holder_id "$second")"
 until_ok 10 sh -c "$S watch --once | grep -q '$run-a: $third took $vip over from $second'" && ok "the second standby took over" || no "it did not take over" "$($S status "$(net a)")"
+in_machine c1 touch /now
+until_ok 20 in_machine c1 grep -q "^3 " /quiet && ok "one on which nothing was said since before both died goes on" || no "one on which nothing was said is lost" "$(in_machine c1 cat /quiet)"
 wait
 unbroken "3 connections from before the first standby" idle
 unbroken "2 that send without end" upload

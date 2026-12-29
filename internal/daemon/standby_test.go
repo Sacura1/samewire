@@ -57,6 +57,23 @@ func TestPace(t *testing.T) {
 
 // What a pair leaves behind is a connection that goes on: the next pair takes
 // it over in place, and with it go the numbers that the client knows it by.
+func TestASlowWorkerIsAvoided(t *testing.T) {
+	now := time.Now()
+	for _, is := range []struct {
+		slow    slowness
+		avoided bool
+	}{
+		{slowness{}, false},
+		{slowness{1, now}, false},
+		{slowness{2, now}, true},
+		{slowness{5, now.Add(-time.Hour)}, false},
+	} {
+		if got := is.slow.isAvoided(now); got != is.avoided {
+			t.Errorf("%d times, %v ago: avoided is %v", is.slow.times, now.Sub(is.slow.last), got)
+		}
+	}
+}
+
 func TestWhatIsOver(t *testing.T) {
 	open, ended := engine.Flow{}, engine.Flow{Is: engine.FlowOver}
 	for _, is := range []struct {

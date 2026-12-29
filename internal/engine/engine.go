@@ -78,7 +78,8 @@ const (
 	FlowClient = 4
 	FlowOver   = 8
 
-	SkewOver = 1
+	SkewOver   = 1
+	SkewCopied = 8
 
 	SideKnown = 1
 	SideEnds  = 4

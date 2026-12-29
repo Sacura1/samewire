@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/cilium/ebpf"
@@ -30,6 +31,8 @@ import (
 const (
 	standbyGone   = 400 * time.Millisecond // how long virtax must not know a machine of a pair
 	standbyMaking = 5 * time.Minute        // more than this, and its maker has gone
+	standbyHolds  = 10 * time.Second       // for how long clients wait for a copy to run, at the most
+	standbySays   = 2 * time.Second        // for how long the label waits for one that took over to say so
 	standbyMeets  = 3 * time.Second        // for how long a new one is asked where it is in each connection
 	standbyAgain  = 3 * time.Second        // before the next is made, and twice that after each failure
 	standbyRarest = 2 * time.Minute
@@ -37,7 +40,8 @@ const (
 	keeperLooks   = 5 * time.Second         // it has seen by then that the label has changed
 	dismissing    = 20 * time.Second        // for as long, and as often, one is tried to be removed
 
-	movedFor     = 3 * time.Second // the numbers of a moved machine are said again and again
+	copiedEvery  = 500 * time.Millisecond // and so often those of a machine that was copied, while the copy is met
+	movedFor     = 3 * time.Second        // the numbers of a moved machine are said again and again
 	flowsEvery   = 20 * time.Second
 	apartEvery   = time.Second
 	apartLasts   = 3 * time.Second // one that ends before is not worth a new standby
@@ -54,6 +58,7 @@ type standbyState struct {
 	found   time.Time // when it was first seen in the making here
 	made    uint64
 	live    time.Time // since when the programs know both
+	gave    time.Time // when the active machine's numbers were last given to the keeper
 	told    uint64    // the pair whose takeover was told
 	owed    uint64    // and the one of which it was noted what the client had heard
 	failed  int
@@ -125,6 +130,12 @@ func (d *Daemon) keepPairs(state *virtax.State, now time.Time) error {
 			pair, err := d.putPair(key, label, is, now)
 			if err != nil {
 				return err
+			}
+			if pair.Mode == engine.PairLive && now.Sub(is.live) < standbyMeets && now.Sub(is.gave) >= copiedEvery && on(label.Active).Kind == virtax.Here {
+				is.gave = now
+				if err := d.giveCopied(key, pair, virtax.AddressOf(label.Worker) == here); err != nil {
+					return fmt.Errorf("giving a standby's worker its numbers: %w", err)
+				}
 			}
 			for _, machine := range []virtax.Net{on(label.Active), on(label.Standby)} {
 				if machine.Kind == virtax.Here && label.Standby.IsValid() {
@@ -392,6 +403,47 @@ func (d *Daemon) meet(state *virtax.State, key engine.MovingKey, pair engine.Pai
 	}
 }
 
+// giveCopied gives the worker of a new standby the numbers of the machine it is
+// a copy of. A connection on which nothing is said for as long as the standby is
+// one tells nobody how the two number, and is not to end when it takes over.
+func (d *Daemon) giveCopied(key engine.MovingKey, pair engine.Pair, here bool) error {
+	var of engine.FlowKey
+	var skew engine.Skew
+	all := map[engine.FlowKey]engine.Skew{}
+	for entries := d.engine.Skews.Iterate(); entries.Next(&of, &skew); {
+		if of.Network == key.Network && of.Address == key.Address && of.Machine == pair.Machine[0] {
+			skew.Is |= engine.SkewCopied
+			of.Machine = pair.Machine[1]
+			all[of] = skew
+		}
+	}
+	for of, skew := range all {
+		if !here {
+			if err := d.engine.Give(of, skew); err != nil {
+				return err
+			}
+			continue
+		}
+		// As the program does with what another worker gives.
+		with := of
+		with.Machine = 0
+		isOwn := func() bool {
+			var flow engine.Flow
+			return d.engine.Flows.Lookup(with, &flow) == nil && flow.Made == pair.Made && flow.Is&(engine.FlowApart|engine.FlowOpened) != 0
+		}
+		if isOwn() {
+			continue
+		}
+		skew.Seen = monotonic()
+		if d.engine.Skews.Update(of, skew, ebpf.UpdateNoExist) == nil && isOwn() {
+			if d.engine.Skews.Lookup(of, &skew) == nil && skew.Is&engine.SkewCopied != 0 {
+				_ = d.engine.Skews.Delete(of)
+			}
+		}
+	}
+	return nil
+}
+
 // isToRenew reports whether a pair has connections that last and on which its
 // two machines differ, as each new one over TLS, for which a machine picks its
 // own random keys. Those have no standby, but a new copy of the active machine
@@ -587,6 +639,12 @@ func (d *Daemon) makeStandby(network policy.Policy, label policy.Standby) error 
 		return err
 	}
 	own := func(is virtax.Node) bool { return is.Name == of.Worker }
+	d.mutex.Lock()
+	slow := map[string]bool{}
+	for _, is := range workers {
+		slow[is.Name] = d.tooSlow[is.Name].isAvoided(time.Now())
+	}
+	d.mutex.Unlock()
 	at := slices.IndexFunc(workers, own)
 	if at < 0 {
 		return fmt.Errorf("its worker %s takes no machines now", of.Worker)
@@ -595,6 +653,12 @@ func (d *Daemon) makeStandby(network policy.Policy, label policy.Standby) error 
 	workers = slices.DeleteFunc(workers, func(is virtax.Node) bool { return is.Has.Architecture != architecture })
 	// Another worker than the machine's own, and there the one with the most room.
 	slices.SortStableFunc(workers, func(a, b virtax.Node) int {
+		if slow[a.Name] != slow[b.Name] {
+			if slow[a.Name] {
+				return 1
+			}
+			return -1
+		}
 		if own(a) != own(b) {
 			if own(a) {
 				return 1
@@ -606,12 +670,26 @@ func (d *Daemon) makeStandby(network policy.Policy, label policy.Standby) error 
 	var failures []error
 	for _, worker := range workers {
 		err := d.makeStandbyOn(ctx, network, label, of, device, worker)
-		if err == nil || errors.Is(err, errStandbyChanged) || ctx.Err() != nil {
+		if err == nil || errors.Is(err, errStandbyChanged) || errors.Is(err, errStandbySlow) || ctx.Err() != nil {
 			return err
 		}
 		failures = append(failures, fmt.Errorf("on %s: %w", worker.Name, err))
 	}
 	return errors.Join(failures...)
+}
+
+var errStandbySlow = fmt.Errorf("the copy did not run within %v: the clients go on without it", standbyHolds)
+
+// slowness is how often in a row a worker did not have a copy run in time.
+type slowness struct {
+	times int
+	last  time.Time
+}
+
+// isAvoided reports whether others are to be tried first. Once may have been
+// chance, and the machine's own worker is no good place for its standby.
+func (s slowness) isAvoided(now time.Time) bool {
+	return s.times >= 2 && now.Sub(s.last) < standbyRarest
 }
 
 func (d *Daemon) makeStandbyOn(ctx context.Context, network policy.Policy, label policy.Standby, of virtax.Machine, device string, worker virtax.Node) error {
@@ -627,6 +705,11 @@ func (d *Daemon) makeStandbyOn(ctx context.Context, network policy.Policy, label
 		now = next
 		return nil
 	}
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	var late *time.Timer
+	var isLate atomic.Bool
+	ended := make(chan struct{})
 	key := engine.MovingKey{Network: network.Number, Address: uint32(virtax.AddressOf(label.Address))}
 	copied, still, err := d.forker().MakeTwin(ctx, fork.Twin{
 		Of: of, Device: device, Address: label.Address, On: worker.Name,
@@ -637,6 +720,15 @@ func (d *Daemon) makeStandbyOn(ctx context.Context, network policy.Policy, label
 			if err := set(next); err != nil {
 				return err
 			}
+			// Were virtax to hang now, they would hang with it. The label goes
+			// back first, and only then is what was made removed.
+			late = time.AfterFunc(standbyHolds, func() {
+				defer close(ended)
+				if err := d.setStandby(network, next, &label); !errors.Is(err, errStandbyChanged) {
+					isLate.Store(true)
+					stop()
+				}
+			})
 			// From here on the client is told that something has arrived only
 			// when the copy that is made next has it too. The keeper must know.
 			return d.keeperKnows(ctx, key, next)
@@ -654,11 +746,24 @@ func (d *Daemon) makeStandbyOn(ctx context.Context, network policy.Policy, label
 			return set(next)
 		},
 	})
+	if late != nil && !late.Stop() {
+		<-ended
+	}
+	d.mutex.Lock()
+	if isLate.Load() {
+		d.tooSlow[worker.Name] = slowness{d.tooSlow[worker.Name].times + 1, time.Now()}
+	} else if err == nil {
+		delete(d.tooSlow, worker.Name)
+	}
+	d.mutex.Unlock()
 	if err != nil {
 		if now.Made != 0 {
 			if back := d.setStandby(network, now, &label); back != nil && !errors.Is(back, errStandbyChanged) {
 				err = errors.Join(err, back)
 			}
+		}
+		if isLate.Load() {
+			return errStandbySlow
 		}
 		return err
 	}
@@ -731,15 +836,25 @@ func (d *Daemon) endPair(network policy.Policy, label policy.Standby, is *standb
 	defer cancel()
 	var err error
 	if tookOver {
-		// It says itself, to every worker, that the address is its.
-		var machine virtax.Machine
-		var device string
-		if machine, device, err = d.machineAt(ctx, virtax.AddressOf(label.Standby)); err == nil {
-			err = guest.Give(ctx, d.settings.API, machine, map[string][]netip.Addr{device: {label.Address}})
-		}
-		if err != nil {
-			// They ask it themselves within seconds.
-			d.log.Warn("the machine that took over could not be made to say so", "machine", label.Standby, "why", err)
+		// It says itself, to every worker, that the address is its. The label
+		// says so too, and does not wait for a machine whose disk hangs.
+		said := make(chan struct{})
+		go func() {
+			defer close(said)
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			machine, device, err := d.machineAt(ctx, virtax.AddressOf(label.Standby))
+			if err == nil {
+				err = guest.Give(ctx, d.settings.API, machine, map[string][]netip.Addr{device: {label.Address}})
+			}
+			if err != nil {
+				// They ask it themselves within seconds.
+				d.log.Warn("the machine that took over could not be made to say so", "machine", label.Standby, "why", err)
+			}
+		}()
+		select {
+		case <-said:
+		case <-time.After(standbySays):
 		}
 	}
 	if err = d.setStandby(network, label, &next); err == nil && !tookOver && label.Standby.IsValid() {

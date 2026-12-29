@@ -101,6 +101,7 @@ struct flow_key {
 #define SKEW_OVER 1  /* the machine has ended or reset the connection */
 #define SKEW_GOT 4 /* `got` says something */
 #define SKEW_SHOWN 2 /* `stamp` says something */
+#define SKEW_COPIED 8 /* those of the machine it was copied from: until it is heard itself */
 
 /* What to add to a machine's numbers to have the client's. */
 struct skew {
@@ -1354,7 +1355,8 @@ static __noinline int from_pair(struct __sk_buff *skb, __u64 network, __u32 addr
     key->machine = machine;
 
     /* The standby's own numbers, from the first time it is heard. */
-    if (mine != active && !opens && !(is->flags & TCP_RST) && !bpf_map_lookup_elem(&skews, key)) {
+    struct skew *has = bpf_map_lookup_elem(&skews, key);
+    if (mine != active && !opens && !(is->flags & TCP_RST) && (!has || has->is & SKEW_COPIED)) {
         if (!(other->is & SIDE_KNOWN) || flow->is & FLOW_OPENED)
             return TC_ACT_SHOT;
         /* It was copied with this connection in it, and numbers as the one
@@ -1928,6 +1930,15 @@ static __noinline int from_mover(struct __sk_buff *skb) {
         bpf_skb_load_bytes(skb, offsetof(struct numbers, skew), &skew, sizeof(skew)) ||
         !is_here(key.network, key.machine))
         return 0;
+    struct pair *pair = skew.is & SKEW_COPIED ? pair_of(key.network, key.address) : 0;
+    if (pair && pair->machine[!(pair->active & 1)] == key.machine) {
+        struct flow_key of = key;
+        of.machine = 0;
+        struct flow *flow = bpf_map_lookup_elem(&flows, &of);
+        /* A standby that differs on it is not to have it, and in a new one its numbers are its own. */
+        if (flow && flow->made == pair->made && flow->is & (FLOW_APART | FLOW_OPENED))
+            return 0;
+    }
     /* It is said several times, and what is known since is newer. */
     skew.seen = bpf_ktime_get_ns();
     bpf_map_update_elem(&skews, &key, &skew, BPF_NOEXIST);
