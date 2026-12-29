@@ -1,27 +1,30 @@
 
 A standby is made while the machine works
-  ok    10.200.0.4 is ready to take 192.168.90.10 over from 10.200.0.2, after 1.8 s
+  ok    10.200.0.4 is ready to take 192.168.90.10 over from 10.200.0.3, after 1.8 s
   ok    it is told as ready
           standby for 192.168.90.10  10.200.0.4 on WORKER-1
   ok    no connection differs
+  ok    its programs never saw another hostname
 
 Its machine dies in the middle of it
   ok    the standby took over
   ok    and has a standby itself
-  ok    20 connections made after the standby: 21182 answers, 0 broken, longest wait 1.37, 51 Mbit/s
+  ok    20 connections made after the standby: 25733 answers, 0 broken, longest wait 1.42, 62 Mbit/s
 
 And that one dies too
   ok    while the first connections are at work
   ok    the second standby took over
-  ok    3 connections from before the first standby: 14522 answers, 0 broken, longest wait 1.49, 0 Mbit/s
-  ok    2 that send without end: 20145 answers, 0 broken, longest wait 1.95, 430 Mbit/s
-  ok    2 that are sent to without end: 21461 answers, 0 broken, longest wait 1.51, 458 Mbit/s
-  ok    one that was never opened again: 639 sw325210-srv 639 639
+  ok    one on which nothing was said since before both died goes on
+  ok    one on which the two said different things is told that it is over: ConnectionResetError after 0.0 s
+  ok    3 connections from before the first standby: 16774 answers, 0 broken, longest wait 1.50, 0 Mbit/s
+  ok    2 that send without end: 15651 answers, 0 broken, longest wait 1.75, 334 Mbit/s
+  ok    2 that are sent to without end: 34480 answers, 0 broken, longest wait 1.53, 736 Mbit/s
+  ok    one that was never opened again: 28140 sw1642293-srv 28140 28140
 
 It is removed
 192.168.90.10 has no standby any more; 10.200.0.5 goes on
   ok    removed
   ok    with its machine
-  ok    the address answers: 480 answers, 0 broken, longest wait 0.01, 10 Mbit/s
+  ok    the address answers: 531 answers, 0 broken, longest wait 0.02, 11 Mbit/s
 
-15 passed, 0 failed
+18 passed, 0 failed

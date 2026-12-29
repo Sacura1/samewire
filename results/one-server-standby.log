@@ -1,27 +1,30 @@
 
 A standby is made while the machine works
-  ok    10.200.0.4 is ready to take 192.168.90.10 over from 10.200.0.3, after 1.3 s
+  ok    10.200.0.4 is ready to take 192.168.90.10 over from 10.200.0.3, after 1.5 s
   ok    it is told as ready
           standby for 192.168.90.10  10.200.0.4 on this one, with 8 connections
   ok    no connection differs
+  ok    its programs never saw another hostname
 
 Its machine dies in the middle of it
   ok    the standby took over
   ok    and has a standby itself
-  ok    20 connections made after the standby: 29357 answers, 0 broken, longest wait 1.48, 71 Mbit/s
+  ok    20 connections made after the standby: 30921 answers, 0 broken, longest wait 1.48, 75 Mbit/s
 
 And that one dies too
   ok    while the first connections are at work
   ok    the second standby took over
-  ok    3 connections from before the first standby: 18295 answers, 0 broken, longest wait 1.30, 0 Mbit/s
-  ok    2 that send without end: 40350 answers, 0 broken, longest wait 0.90, 861 Mbit/s
-  ok    2 that are sent to without end: 48193 answers, 0 broken, longest wait 0.89, 1029 Mbit/s
-  ok    one that was never opened again: 684 sw985878-srv 684 684
+  ok    one on which nothing was said since before both died goes on
+  ok    one on which the two said different things is told that it is over: ConnectionResetError after 0.0 s
+  ok    3 connections from before the first standby: 18399 answers, 0 broken, longest wait 1.23, 0 Mbit/s
+  ok    2 that send without end: 34263 answers, 0 broken, longest wait 0.85, 731 Mbit/s
+  ok    2 that are sent to without end: 41667 answers, 0 broken, longest wait 0.83, 890 Mbit/s
+  ok    one that was never opened again: 53440 sw354812-srv 53440 53440
 
 It is removed
 192.168.90.10 has no standby any more; 10.200.0.5 goes on
   ok    removed
   ok    with its machine
-  ok    the address answers: 549 answers, 0 broken, longest wait 0.01, 11 Mbit/s
+  ok    the address answers: 553 answers, 0 broken, longest wait 0.03, 11 Mbit/s
 
-15 passed, 0 failed
+18 passed, 0 failed

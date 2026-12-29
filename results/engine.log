@@ -1,3 +1,5 @@
+CGO_ENABLED=0 go test -c -o engine.test ./internal/engine
+cd internal/engine && sudo ../../engine.test -test.v -test.parallel 8
 === RUN   TestStandby
 === RUN   TestStandby/one_worker
 === PAUSE TestStandby/one_worker
@@ -6,18 +8,18 @@
 === RUN   TestStandby/client_beside_the_standby
 === PAUSE TestStandby/client_beside_the_standby
 === CONT  TestStandby/one_worker
-=== CONT  TestStandby/standby_elsewhere
 === CONT  TestStandby/client_beside_the_standby
+=== CONT  TestStandby/standby_elsewhere
 === NAME  TestStandby/one_worker
-    engine_test.go:577: 7114 messages (slowest 57.901328ms), then the active one died, then 10597 more; longest wait 1.535204716s
-=== NAME  TestStandby/standby_elsewhere
-    engine_test.go:577: 2839 messages (slowest 86.873722ms), then the active one died, then 8428 more; longest wait 887.730803ms
+    engine_test.go:577: 9010 messages (slowest 46.369852ms), then the active one died, then 11620 more; longest wait 1.536116029s
 === NAME  TestStandby/client_beside_the_standby
-    engine_test.go:577: 2802 messages (slowest 72.603596ms), then the active one died, then 10159 more; longest wait 1.51734904s
+    engine_test.go:577: 3396 messages (slowest 62.292634ms), then the active one died, then 8507 more; longest wait 877.857331ms
+=== NAME  TestStandby/standby_elsewhere
+    engine_test.go:577: 3070 messages (slowest 50.594376ms), then the active one died, then 8509 more; longest wait 1.545101499s
 --- PASS: TestStandby (0.00s)
-    --- PASS: TestStandby/one_worker (4.91s)
-    --- PASS: TestStandby/standby_elsewhere (6.07s)
-    --- PASS: TestStandby/client_beside_the_standby (6.31s)
+    --- PASS: TestStandby/one_worker (4.90s)
+    --- PASS: TestStandby/client_beside_the_standby (6.10s)
+    --- PASS: TestStandby/standby_elsewhere (6.19s)
 === RUN   TestStandbyDies
 === PAUSE TestStandbyDies
 === RUN   TestServiceDies
@@ -38,14 +40,14 @@
 === RUN   TestDriftIsOneConnectionsAlone/break
 === PAUSE TestDriftIsOneConnectionsAlone/break
 === CONT  TestDriftIsOneConnectionsAlone/goes_on
-=== CONT  TestDriftIsOneConnectionsAlone/stall
-=== CONT  TestDriftIsOneConnectionsAlone/shorter
 === CONT  TestDriftIsOneConnectionsAlone/break
+=== CONT  TestDriftIsOneConnectionsAlone/shorter
+=== CONT  TestDriftIsOneConnectionsAlone/stall
 --- PASS: TestDriftIsOneConnectionsAlone (0.00s)
-    --- PASS: TestDriftIsOneConnectionsAlone/shorter (8.24s)
-    --- PASS: TestDriftIsOneConnectionsAlone/goes_on (8.37s)
-    --- PASS: TestDriftIsOneConnectionsAlone/stall (8.47s)
-    --- PASS: TestDriftIsOneConnectionsAlone/break (8.50s)
+    --- PASS: TestDriftIsOneConnectionsAlone/shorter (8.29s)
+    --- PASS: TestDriftIsOneConnectionsAlone/stall (8.35s)
+    --- PASS: TestDriftIsOneConnectionsAlone/break (8.45s)
+    --- PASS: TestDriftIsOneConnectionsAlone/goes_on (8.48s)
 === RUN   TestDriftInLittle
 === RUN   TestDriftInLittle/in_the_pair
 === PAUSE TestDriftInLittle/in_the_pair
@@ -53,12 +55,12 @@
 === PAUSE TestDriftInLittle/after_the_pair
 === CONT  TestDriftInLittle/in_the_pair
 === CONT  TestDriftInLittle/after_the_pair
-    engine_test.go:812: after 2.334150397s: read tcp4 10.64.0.2:54278->192.168.9.9:80: read: connection reset by peer
+    engine_test.go:815: after 2.350978729s: read tcp4 10.64.0.2:56186->192.168.9.9:80: read: connection reset by peer
 === NAME  TestDriftInLittle/in_the_pair
-    engine_test.go:812: after 2.359283248s: read tcp4 10.64.0.2:54288->192.168.9.9:80: read: connection reset by peer
+    engine_test.go:815: after 2.346273848s: read tcp4 10.64.0.2:56202->192.168.9.9:80: read: connection reset by peer
 --- PASS: TestDriftInLittle (0.00s)
-    --- PASS: TestDriftInLittle/after_the_pair (5.02s)
-    --- PASS: TestDriftInLittle/in_the_pair (5.15s)
+    --- PASS: TestDriftInLittle/after_the_pair (5.35s)
+    --- PASS: TestDriftInLittle/in_the_pair (5.39s)
 === RUN   TestClosing
 === RUN   TestClosing/client
 === PAUSE TestClosing/client
@@ -66,13 +68,12 @@
 === PAUSE TestClosing/server
 === CONT  TestClosing/client
 === CONT  TestClosing/server
+    engine_test.go:862: 40 connections in 37.230056ms
 === NAME  TestClosing/client
-    engine_test.go:859: 40 connections in 38.204175ms
-=== NAME  TestClosing/server
-    engine_test.go:859: 40 connections in 34.849626ms
+    engine_test.go:862: 40 connections in 33.622086ms
 --- PASS: TestClosing (0.00s)
-    --- PASS: TestClosing/client (2.74s)
-    --- PASS: TestClosing/server (2.78s)
+    --- PASS: TestClosing/server (2.92s)
+    --- PASS: TestClosing/client (2.95s)
 === RUN   TestStandbyIsBehind
 === PAUSE TestStandbyIsBehind
 === RUN   TestLoss
@@ -85,64 +86,102 @@
 === CONT  TestPairIsRemoved/client_on_w0
 === CONT  TestPairIsRemoved/client_on_w1
 --- PASS: TestPairIsRemoved (0.00s)
-    --- PASS: TestPairIsRemoved/client_on_w1 (3.20s)
-    --- PASS: TestPairIsRemoved/client_on_w0 (3.26s)
+    --- PASS: TestPairIsRemoved/client_on_w1 (3.32s)
+    --- PASS: TestPairIsRemoved/client_on_w0 (4.30s)
 === RUN   TestLeftoverNumbers
 === PAUSE TestLeftoverNumbers
+=== RUN   TestOpensAsThePairBegins
+=== PAUSE TestOpensAsThePairBegins
+=== RUN   TestStandbyIsMet
+=== PAUSE TestStandbyIsMet
+=== RUN   TestCopiedNumbersAreReplaced
+=== PAUSE TestCopiedNumbersAreReplaced
 === RUN   TestStandbyAsks
 === PAUSE TestStandbyAsks
 === RUN   TestKeepersDaemonDies
---- PASS: TestKeepersDaemonDies (6.04s)
+--- PASS: TestKeepersDaemonDies (6.98s)
 === RUN   TestStandbyNeedNotAsk
 === PAUSE TestStandbyNeedNotAsk
 === RUN   TestActiveAsks
 === PAUSE TestActiveAsks
+=== RUN   TestCopiedNumbersAreGiven
+=== PAUSE TestCopiedNumbersAreGiven
 === RUN   TestNumbersAreGiven
 === PAUSE TestNumbersAreGiven
 === RUN   TestKeeperDies
 === PAUSE TestKeeperDies
 === RUN   TestKernelHasRoom
-    engine_test.go:1270: at_tap: 360671
-    engine_test.go:1270: at_tunnel: 334142
-    engine_test.go:1270: to_daemons: 163
---- PASS: TestKernelHasRoom (1.09s)
+    engine_test.go:1459: to_daemons: 163
+    engine_test.go:1459: at_tunnel: 409579
+    engine_test.go:1459: at_tap: 436871
+--- PASS: TestKernelHasRoom (1.16s)
+=== RUN   TestCompiledFromTheseSources
+--- PASS: TestCompiledFromTheseSources (0.00s)
 === CONT  TestStandbyDies
-=== CONT  TestLeftoverNumbers
+=== CONT  TestStandbyIsMet
+=== CONT  TestNumbersAreGiven
+=== CONT  TestOpensAsThePairBegins
+=== CONT  TestCopiedNumbersAreGiven
+=== CONT  TestStandbyNeedNotAsk
 === CONT  TestActiveAsks
 === CONT  TestKeeperDies
-=== CONT  TestNumbersAreGiven
-=== CONT  TestStandbyNeedNotAsk
+--- PASS: TestStandbyIsMet (5.02s)
 === CONT  TestDrift
-=== CONT  TestLoss
---- PASS: TestLeftoverNumbers (6.25s)
-=== CONT  TestStandbyIsBehind
 === NAME  TestStandbyDies
-    engine_test.go:638: longest wait 624.560039ms
---- PASS: TestStandbyDies (6.36s)
-=== CONT  TestStandbyRefuses
---- PASS: TestNumbersAreGiven (6.54s)
-=== CONT  TestRefusedByBoth
+    engine_test.go:638: longest wait 624.020319ms
+--- PASS: TestStandbyDies (5.51s)
+=== CONT  TestLeftoverNumbers
+--- PASS: TestOpensAsThePairBegins (6.36s)
+=== CONT  TestLoss
+--- PASS: TestNumbersAreGiven (6.45s)
+=== CONT  TestStandbyIsBehind
 === NAME  TestStandbyNeedNotAsk
-    engine_test.go:1166: longest wait 1.460860237s
---- PASS: TestStandbyNeedNotAsk (7.28s)
-=== CONT  TestServiceDies
---- PASS: TestRefusedByBoth (1.46s)
+    engine_test.go:1304: longest wait 1.467892076s
+--- PASS: TestStandbyNeedNotAsk (7.42s)
+=== CONT  TestCopiedNumbersAreReplaced
+--- PASS: TestCopiedNumbersAreGiven (8.15s)
 === CONT  TestStandbyAsks
---- PASS: TestActiveAsks (8.73s)
+--- PASS: TestActiveAsks (8.92s)
+=== CONT  TestRefusedByBoth
 === NAME  TestKeeperDies
-    engine_test.go:1245: longest wait 3.317629378s
---- PASS: TestKeeperDies (8.75s)
---- PASS: TestStandbyRefuses (2.42s)
-=== NAME  TestServiceDies
-    engine_test.go:651: a new connection after 1.009423691s
---- PASS: TestServiceDies (2.46s)
+    engine_test.go:1434: longest wait 3.475598415s
+--- PASS: TestKeeperDies (8.98s)
+=== CONT  TestStandbyRefuses
+--- PASS: TestLeftoverNumbers (4.51s)
+=== CONT  TestServiceDies
 === NAME  TestStandbyIsBehind
-    engine_test.go:930: longest wait 983.773497ms
-    engine_test.go:930: longest wait 357.293µs
-    engine_test.go:930: longest wait 256.042µs
-    engine_test.go:930: longest wait 202.192µs
---- PASS: TestStandbyIsBehind (4.19s)
---- PASS: TestLoss (10.91s)
---- PASS: TestDrift (12.94s)
---- PASS: TestStandbyAsks (5.80s)
+    engine_test.go:933: longest wait 979.781249ms
+    engine_test.go:933: longest wait 242.412µs
+    engine_test.go:933: longest wait 214.661µs
+    engine_test.go:933: longest wait 3.744281ms
+--- PASS: TestStandbyIsBehind (4.27s)
+--- PASS: TestRefusedByBoth (1.97s)
+--- PASS: TestCopiedNumbersAreReplaced (3.89s)
+--- PASS: TestStandbyRefuses (2.76s)
+=== NAME  TestServiceDies
+    engine_test.go:651: a new connection after 1.001343421s
+--- PASS: TestServiceDies (2.81s)
+--- PASS: TestLoss (7.44s)
+--- PASS: TestStandbyAsks (6.29s)
+--- PASS: TestDrift (11.46s)
+PASS
+CGO_ENABLED=0 go test -c -o virtax.test ./internal/virtax
+sudo ./virtax.test -test.v
+=== RUN   TestTheNumberOfANetworkIsVirtaxs
+--- PASS: TestTheNumberOfANetworkIsVirtaxs (0.00s)
+=== RUN   TestAnAddressIsHeldInPacketOrder
+--- PASS: TestAnAddressIsHeldInPacketOrder (0.00s)
+=== RUN   TestTheShapesAreThoseOfTheMaps
+--- PASS: TestTheShapesAreThoseOfTheMaps (0.00s)
+=== RUN   TestNoAddressIsZero
+--- PASS: TestNoAddressIsZero (0.00s)
+=== RUN   TestNothingIsMissed
+    maps_test.go:93: 347842 readings
+--- PASS: TestNothingIsMissed (3.00s)
+=== RUN   TestALateAnswerIsNotWaitedFor
+--- PASS: TestALateAnswerIsNotWaitedFor (0.25s)
+=== RUN   TestAnErrorIsNotAskedForAgain
+--- PASS: TestAnErrorIsNotAskedForAgain (0.00s)
+=== RUN   TestNobodyIsAskedForEver
+--- PASS: TestNobodyIsAskedForEver (1.00s)
 PASS

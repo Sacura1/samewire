@@ -1,31 +1,31 @@
 
 Up and down in Mbit/s over two connections; asks in microseconds, median and 99th percentile
-          without, up: 1566
-          without, down: 1459
-          without, asks: 607 2652
-copying 10.200.0.3, which holds 192.168.90.80
-          with, up: 1511
-          with, down: 1911
-          with, asks: 542 2479
+          without, up: 2579
+          without, down: 2516
+          without, asks: 335 662
+copying 10.200.0.2, which holds 192.168.90.80
+          with, up: 2714
+          with, down: 2509
+          with, asks: 344 567
   ok    the standby had each of these connections
-          without, up: 1777
-          without, down: 1836
-          without, asks: 533 1880
-copying 10.200.0.3, which holds 192.168.90.80
-          with, up: 1267
-          with, down: 1620
-          with, asks: 622 3127
+          without, up: 2663
+          without, down: 2365
+          without, asks: 329 611
+copying 10.200.0.2, which holds 192.168.90.80
+          with, up: 2485
+          with, down: 2411
+          with, asks: 361 775
   ok    the standby had each of these connections
-          without, up: 2070
-          without, down: 2099
-          without, asks: 454 1238
-copying 10.200.0.3, which holds 192.168.90.80
-          with, up: 1950
-          with, down: 1977
-          with, asks: 479 1516
+          without, up: 2539
+          without, down: 2555
+          without, asks: 405 788
+copying 10.200.0.2, which holds 192.168.90.80
+          with, up: 2597
+          with, down: 2395
+          with, asks: 356 600
   ok    the standby had each of these connections
 
-without a standby: up 1777 Mbit/s, down 1836 Mbit/s, 100 bytes there and back in 533 us, 99th percentile 1880 us
-with a standby: up 1511 Mbit/s, down 1911 Mbit/s, 100 bytes there and back in 542 us, 99th percentile 2479 us
+without a standby: up 2579 Mbit/s, down 2516 Mbit/s, 100 bytes there and back in 335 us, 99th percentile 662 us
+with a standby: up 2597 Mbit/s, down 2411 Mbit/s, 100 bytes there and back in 356 us, 99th percentile 600 us
 
 3 passed, 0 failed

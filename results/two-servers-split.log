@@ -3,21 +3,21 @@ copying 10.200.0.4, which holds 192.168.90.70
   ok    virtax's control is to settle who goes on
 
 The workers lose each other, and both reach virtax's control
-  ok    one side went on: answers while they were cut off: 0 on the active one's side, 67 on the standby's; here first after 0.9 s
+  ok    one side went on: answers while they were cut off: 0 on the active one's side, 66 on the standby's; here first after 0.9 s
   ok    they have met again, and there is a standby
   ok    c1 is answered
   ok    c2 is answered
   ok    both workers know the same one: held by 10.200.0.5
 
 The active machine's worker loses everything
-  ok    one side went on: answers while they were cut off: 0 on the active one's side, 66 on the standby's; here first after 0.9 s
+  ok    one side went on: answers while they were cut off: 0 on the active one's side, 67 on the standby's; here first after 0.9 s
   ok    they have met again, and there is a standby
   ok    c1 is answered
   ok    c2 is answered
   ok    both workers know the same one: held by 10.200.0.7
 
 The standby's worker loses everything
-  ok    one side went on: answers while they were cut off: 61 on the active one's side, 0 on the standby's; there first after 1.4 s
+  ok    one side went on: answers while they were cut off: 58 on the active one's side, 0 on the standby's; there first after 1.7 s
   ok    they have met again, and there is a standby
   ok    c1 is answered
   ok    c2 is answered

@@ -6,7 +6,7 @@ A virtax network carries traffic from one machine to another machine, and nothin
 
 - **Broadcast and multicast** between the machines of a network, on one worker or across many. mDNS, VRRP, ROS 2 discovery and the like work as they are shipped.
 - **Addresses that move.** Allow an address on a network, and whichever machine announces it has it. keepalived fails over as it does on hardware. A machine keeps its addresses when virtax moves it to another worker or wakes it.
-- **Hot standbys.** `samewire standby NETWORK ADDRESS` keeps a second running copy of the machine that holds an address. When the machine dies, or its whole server does, the copy goes on with the same open TCP connections. Clients see a pause of a second or two, and of four at the most in the tests: no reset, no reconnecting, no lost bytes. PostgreSQL sessions, Redis and TLS downloads carry on, with nothing changed in the client or in the service.
+- **Hot standbys.** `samewire standby NETWORK ADDRESS` keeps a second running copy of the machine that holds an address. When the machine dies, or its whole server does, the copy goes on with the same open TCP connections. Clients see a pause of a second or two: no reset, no reconnecting, no lost bytes. PostgreSQL sessions, Redis and TLS downloads carry on, with nothing changed in the client or in the service.
 - **Live network forks.** `samewire fork NETWORK` copies every running machine of a network, with memory and disks, at one instant, onto a network of its own. In the copy each machine is still reached at its old address, so TCP connections between the machines carry on, in the original and in the copy.
 
 Nothing is installed in your machines, and virtax is not patched.
@@ -25,17 +25,21 @@ $ sudo samewire watch
 14:59:04.197  shop: 10.200.0.5 is ready to take 192.168.90.50 over from 10.200.0.4
 ```
 
+We killed the machine that has the address **10,150 times**, 50 times in a row under the same 17 open connections, and no connection broke. Half of the pauses were under a second, 998 of 1000 under four, and the longest was 13. Each square is one kill, and [the logs](results/kills) are there to count again:
+
+![Every one of the 10,150 kills, coloured by how long the clients waited](results/kills.svg)
+
 What the tests do to it, on real virtax, while clients check every byte they get:
 
 | What happens | What the clients see |
 | - | - |
-| The machine is killed, with 27 connections open, some sending or receiving without end | none broken, longest wait 1.6 s |
-| Its successor is killed too, some 20 seconds later | none broken, longest wait 3.2 s |
-| Whichever machine has the address is killed 50 times in a row, with the same 11 connections at work all along | none broken; median wait 1.5 s on one server and 0.9 s on two, longest 3.9 s |
+| The machine is killed, with 27 connections open, some sending or receiving without end | none broken, longest wait 1.5 s |
+| Its successor is killed too, some 20 seconds later | none broken, longest wait 1.8 s |
+| Whichever machine has the address is killed 50 times in a row, with the same 17 connections open all along, and that 203 times over | none broken in 10,150 kills; median wait 1.0 s on one server and 0.9 s on two, longest 6.6 s and 13.1 s |
 | It is killed in the middle of a PostgreSQL session with a temporary table, 300 Redis `INCR`s and a 48 MB download over TLS | the same session goes on, every `INCR` counted once, the file is intact |
-| A new TLS connection is opened and the machine killed, 8 times, while all those before stay open | none broken; a new one is covered at once; if the service gives each copy other keys, after some 7 s, and later ones in quick succession after up to 43 s |
+| A new TLS connection is opened and the machine killed, 8 times, while all those before stay open | none broken; a new one is covered at once; if the service gives each copy other keys, after some 7 s, and later ones in quick succession after up to 42 s |
 | The server it runs on freezes, and comes back 28 seconds later | 382,951 answers with the freeze on either side, none broken, longest wait 4.0 s |
-| It is moved live to another server and back | none broken, longest wait 0.4 s |
+| It is moved live to another server and back | none broken, longest wait 0.8 s |
 | Samewire itself is killed or restarted on either server | none broken, longest wait 0.2 s, and the standby stays |
 | The two servers are cut off from each other, and both live, with virtax's control on a third | one of the two machines goes on after 0.9 to 1.7 s, and never both |
 
@@ -45,10 +49,10 @@ What a standby costs in speed, measured by [test/speed.sh](test/speed.sh) on ser
 
 | | Up | Down | 100 bytes there and back |
 | - | - | - | - |
-| One server, no standby | 11.9 Gbit/s | 15.4 Gbit/s | 127 µs |
-| One server, with a standby | 7.6 Gbit/s | 8.6 Gbit/s | 156 µs |
-| Two servers, no standby | 1.8 Gbit/s | 1.8 Gbit/s | 533 µs |
-| Two servers, with a standby | 1.5 Gbit/s | 1.9 Gbit/s | 542 µs |
+| One server, no standby | 9.3 Gbit/s | 12.2 Gbit/s | 108 µs |
+| One server, with a standby | 8.2 Gbit/s | 9.7 Gbit/s | 124 µs |
+| Two servers, no standby | 2.6 Gbit/s | 2.5 Gbit/s | 335 µs |
+| Two servers, with a standby | 2.6 Gbit/s | 2.4 Gbit/s | 356 µs |
 
 A standby is a second machine that runs everything the first one runs, so read [what it is not for](docs/how-it-works.md#what-a-standby-is-not-for) before you give one to a service that itself calls out to others.
 
@@ -58,7 +62,7 @@ The same two machines with a stock keepalived, first without Samewire and then w
 
 | | virtax alone | with Samewire |
 | - | - | - |
-| keepalived (VRRP), two routers | both become master, and the address answers nobody | one master; when it is killed, the other has the address in about 3.4 s (one advertisement a second) |
+| keepalived (VRRP), two routers | both become master, and the address answers nobody | one master; when it is killed, the other has the address in about 3.5 s (one advertisement a second) |
 | avahi (mDNS) | `box-two.local` is not found | found, as are the services it offers |
 | ROS 2 topic between two machines | nothing arrives | arrives |
 
@@ -121,6 +125,31 @@ With several workers, let UDP port 14790 through between them, and only between 
 | `samewire uninstall` | removes Samewire from the worker |
 
 Settings are labels on virtax's networks, so a change made on one worker is followed by all of them within seconds. `install --default off` leaves networks alone until they are turned on. Prometheus metrics are at `127.0.0.1:9478/metrics`.
+
+## Check it yourself
+
+On one server with virtax and Samewire, in about five minutes:
+
+```sh
+export VIRTAX_API=... VIRTAX_API_KEY=...
+KILLS=10 ./test/kills.sh
+```
+
+It starts a server and a client, opens seventeen connections, and kills whichever machine has the address, ten times. Each answer has to be a digest of everything that was ever said on its connection, so a byte that is lost, doubled or changed shows. These lines are the ones to look at:
+
+```
+  ok    kill 1: 10.200.0.3 died, 10.200.0.4 went on; longest wait 0.87 s
+  ...
+  ok    small: 14210 answers, 0 broken, longest wait 1.58, 1 Mbit/s
+  ok    and each of its 1021 numbers had its own answer
+  ok    one that says a number every 45 seconds: 1377 k1-srv 1377 1377
+```
+
+What we ran is in [results](results), a log for each round. `./test/kills.py` counts them again and draws [the picture](results/kills.svg):
+
+```sh
+./test/kills.py /tmp/kills.svg "One server=results/kills/one-server" "Two servers=results/kills/two-servers"
+```
 
 ## What is new here
 
