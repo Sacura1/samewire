@@ -39,7 +39,10 @@ for i in $(seq "$kills"); do
   sleep $((RANDOM % 3)).$((RANDOM % 10))
   is_covered || { uncovered=$((${uncovered:-0} + 1)); until_ok 90 is_covered || { no "kill $i: not every connection has a standby" "$(now)"; break; }; }
   dead=$active; next=$standby; machine=$(holder "$dead"); began=$(clock)
-  vx machine stop "$machine" --force >/dev/null 2>&1
+  # Virtax may not answer for a while: the kill counts once it has done it.
+  is_dead() { [ "$(vx machine get "$machine" --json 2>/dev/null | jq -r '.phase // .machine.phase')" = stopped ]; }
+  until_ok 120 vx machine stop "$machine" --force
+  until_ok 120 is_dead || { no "kill $i: virtax did not stop $dead" "$(vx machine get "$machine" 2>&1 | head -n 5)"; break; }
   has_moved() { read -r _ active _ < <(now); [ "$active" = "$next" ]; }
   if until_ok 15 has_moved; then
     sleep 4
@@ -48,6 +51,7 @@ for i in $(seq "$kills"); do
     until_ok 25 all_go_on || true
     waited=$(in_machine c1 cat /waits | tr -d '\r' | awk -v from="$began" '$1 > from && $2 > most { most = $2 } END { printf "%.2f", most }')
     if [ -n "$stuck" ]; then no "kill $i: $dead died, $next has the address, and connections still wait: $stuck"; [ -z "${WHEN_STUCK:-}" ] || . "$WHEN_STUCK"; break; fi
+    [ "$waited" != 0.00 ] || { no "kill $i: nobody was connected any more"; break; }
     ok "kill $i: $dead died, $next went on; longest wait $waited s"; echo "$waited" >> "$state/waited"
   else no "kill $i: $next did not take over from $dead" "$(now)"; break; fi
   (vx machine remove "$machine" --disks all >/dev/null 2>&1) &
