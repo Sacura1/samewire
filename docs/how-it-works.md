@@ -50,7 +50,7 @@ Copies go through `samewire0`, a VXLAN device, on UDP port 14790. A worker takes
 
 `samewire standby` writes a wish into a label of the network. The daemon beside the machine that holds the address carries it out: it captures the machine as a fork does, starts the copy, on another worker when there is one with room, and has the two run side by side. The machine is held still for 0.1 to 0.6 seconds, once.
 
-Until the copy runs, a client's new data is answered only once the copy can have it too, so it waits: for two seconds or so, and for 10 at the most. A copy that does not run by then is given up, the clients go on with the machine alone, and it is tried again soon, on another worker if there is one and this one is too slow twice in a row. What Samewire cannot cut short is a pause that virtax itself is slow to end: were virtax to hang in the very moment the machine is held still, the machine stays so until virtax answers again.
+Until the copy runs, a client's new data is answered only once the copy can have it too, so it waits: for two seconds or so. A copy that does not run within 10 is given up, the clients go on with the machine alone, and it is tried again soon, on another worker if there is one and this one is too slow twice in a row. A client that has asked in vain meanwhile asks again after ever longer pauses: with a server's storage frozen for 17 seconds again and again, one waited for up to 30, and none lost its connection. What Samewire cannot cut short is a pause that virtax itself is slow to end: were virtax to hang in the very moment the machine is held still, the machine stays so until virtax answers again.
 
 From then on all packets of the address pass the standby's worker, the **keeper**:
 
