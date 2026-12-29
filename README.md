@@ -2,14 +2,14 @@
 
 Samewire makes [virtax](https://github.com/boxd-sh/virtax) private networks behave like one wire, and keeps a machine's connections open when that machine dies.
 
-A virtax network carries traffic from one machine to another machine, and nothing else. Software that expects a real LAN does not work on it: a broadcast reaches nobody, a multicast group has no members, and an address cannot move from one machine to another. Samewire adds these, and two things no wire can do, beside an unmodified virtax:
+A virtax network carries traffic from one machine to another machine, and nothing else. Software that expects a real LAN does not work on it: a broadcast reaches nobody, a multicast group has no members, and an address cannot move from one machine to another. Samewire adds these, and two things no wire can do:
 
 - **Broadcast and multicast** between the machines of a network, on one worker or across many. mDNS, VRRP, ROS 2 discovery and the like work as they are shipped.
 - **Addresses that move.** Allow an address on a network, and whichever machine announces it has it. keepalived fails over as it does on hardware. A machine keeps its addresses when virtax moves it to another worker or wakes it.
 - **Hot standbys.** `samewire standby NETWORK ADDRESS` keeps a second running copy of the machine that holds an address. When the machine dies, or its whole server does, the copy goes on with the same open TCP connections. Clients see a pause of a second or two: no reset, no reconnecting, no lost bytes. PostgreSQL sessions, Redis and TLS downloads carry on, with nothing changed in the client or in the service.
 - **Live network forks.** `samewire fork NETWORK` copies every running machine of a network, with memory and disks, at one instant, onto a network of its own. In the copy each machine is still reached at its old address, so TCP connections between the machines carry on, in the original and in the copy.
 
-Nothing is installed in your machines, and virtax is not patched.
+Nothing is installed in your machines. Samewire also [adds one thing to virtax itself](virtax/README.md): a standby that has come to differ from its machine is made the same again as it runs, in some 0.3 seconds.
 
 ## What it looks like
 
@@ -91,7 +91,7 @@ The pause depends on the machines: in the tests it was 0.15 to 1.8 seconds for t
 
 ## Run it
 
-You need a virtax cluster (tested with 0.1.25), root on its workers, and Go to build (1.21 or later, which fetches the release it needs). A cluster on one server is enough: see [virtax's own guide](https://docs.virtax.dev).
+You need a virtax cluster (tested with 0.1.25), root on its workers, and Go to build (1.21 or later, which fetches the release it needs). A cluster on one server is enough: see [virtax's own guide](https://docs.virtax.dev). On virtax as it comes everything works, but a standby that differs is replaced by a new copy, which takes seconds; with the change below it is updated.
 
 ```sh
 git clone https://github.com/Sacura1/samewire
@@ -108,7 +108,14 @@ sudo samewire doctor
 
 That is all: the machines that run already hear each other's broadcasts from then on. The installer adds a systemd service, and keeps the API key in `/etc/samewire/samewire.env`, readable by root alone. Running it again upgrades.
 
-With several workers, let UDP port 14790 through between them, and only between them.
+With several workers, let port 14790 through between them, UDP and TCP, and only between them.
+
+To have standbys updated as they run, build the change to virtax once and put it on each worker. [What it changes](virtax/README.md), and under which licence:
+
+```sh
+virtax/build.sh
+sudo virtax/install.sh virtax/built   # --undo takes it out again
+```
 
 | Command | What it does |
 | - | - |
@@ -154,6 +161,7 @@ What we ran is in [results](results), a log for each round. `./test/kills.py` co
 ## What is new here
 
 - **TCP that outlives its machine, without the machine knowing.** Two copies of a running machine get the same input. A packet program compares what the two say on each connection, translates between their sequence numbers, timestamps and acknowledgements, and lets the client hear the active one alone. Neither the guest's kernel, nor the service, nor the client takes part.
+- **Two machines that part are made one again, as they run.** What two copies of a machine do comes to differ sooner or later. We changed virtax's monitor and storage server so that a running standby can be given just the memory and disk blocks that either has written since, with its machine held still for some 15 milliseconds.
 - **A standby made from a machine at work.** It starts as a copy of the memory, so it has the connections that were open before anyone asked for a standby. After a takeover the next standby is made by itself.
 - **One that answers, when a third server can settle it.** When two servers lose each other but both live, neither goes on before virtax's control has settled which. That takes some 20 milliseconds, and only when a whole server is silent. It needs the control on a third server, or on three or more. When it runs on one of the two, nobody can settle it, and both machines answer until the servers meet again: `samewire standby` warns of that when it makes such a standby, and `standby list` and `status` say so.
 - **An eBPF engine ahead of virtax's own.** Virtax attaches a program to each machine's tap that drops broadcast, multicast and foreign addresses. Samewire attaches ahead of it, takes just those packets, and leaves all others to virtax. It reads virtax's own maps to know who is on which network, so the two cannot disagree.

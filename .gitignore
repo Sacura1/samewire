@@ -4,3 +4,5 @@
 /dist/
 engine.test
 /virtax.test
+/virtax/source/
+/virtax/built/
