@@ -346,6 +346,11 @@ func (d *Daemon) owe(label policy.Standby) {
 	for entries := d.engine.Flows.Iterate(); entries.Next(&of, &flow); {
 		if flow.Made == label.Made && flow.Is&engine.FlowOver == 0 {
 			of.Machine = key32(label.Standby)
+			if flow.Is&engine.FlowApart != 0 && flow.Whose == 0 {
+				// It was the dead one's alone. Its client is told so as soon as it says something.
+				_ = d.engine.Skews.Put(of, engine.Skew{Is: engine.SkewLost, Seen: monotonic()})
+				continue
+			}
 			_ = d.engine.Owed.Put(of, key32(label.Active))
 		}
 	}
@@ -661,9 +666,9 @@ func (d *Daemon) makeStandby(network policy.Policy, label policy.Standby) error 
 	}
 	own := func(is virtax.Node) bool { return is.Name == of.Worker }
 	d.mutex.Lock()
-	slow := map[string]bool{}
+	place := map[string]int{}
 	for _, is := range workers {
-		slow[is.Name] = d.tooSlow[is.Name].isAvoided(time.Now())
+		place[is.Name] = d.tooSlow[is.Name].place(own(is), time.Now())
 	}
 	d.mutex.Unlock()
 	at := slices.IndexFunc(workers, own)
@@ -674,17 +679,8 @@ func (d *Daemon) makeStandby(network policy.Policy, label policy.Standby) error 
 	workers = slices.DeleteFunc(workers, func(is virtax.Node) bool { return is.Has.Architecture != architecture })
 	// Another worker than the machine's own, and there the one with the most room.
 	slices.SortStableFunc(workers, func(a, b virtax.Node) int {
-		if slow[a.Name] != slow[b.Name] {
-			if slow[a.Name] {
-				return 1
-			}
-			return -1
-		}
-		if own(a) != own(b) {
-			if own(a) {
-				return 1
-			}
-			return -1
+		if place[a.Name] != place[b.Name] {
+			return place[a.Name] - place[b.Name]
 		}
 		return int(int64(b.Memory-b.Given)/(1<<20) - int64(a.Memory-a.Given)/(1<<20))
 	})
@@ -712,10 +708,23 @@ func (s slowness) holds() time.Duration {
 	return min(standbyHolds<<min(s.times, 6), standbyLongest)
 }
 
-// isAvoided reports whether others are to be tried first. Once may have been
-// chance, and the machine's own worker is no good place for its standby.
-func (s slowness) isAvoided(now time.Time) bool {
-	return s.times >= 2 && now.Sub(s.last) < standbyRarest
+// place is the worker's in the order in which they are tried. Too slow once may
+// have been chance. The machine's own worker comes late: were that to fail, the
+// machine and its standby would both be gone.
+func (s slowness) place(own bool, now time.Time) int {
+	times := s.times
+	if now.Sub(s.last) >= standbyRarest {
+		times = 0
+	}
+	switch {
+	case own:
+		return 2
+	case times >= 4:
+		return 3
+	case times >= 2:
+		return 1
+	}
+	return 0
 }
 
 func (d *Daemon) makeStandbyOn(ctx context.Context, network policy.Policy, label policy.Standby, of virtax.Machine, device string, worker virtax.Node) error {
@@ -742,7 +751,7 @@ func (d *Daemon) makeStandbyOn(ctx context.Context, network policy.Policy, label
 		Before: func(ctx context.Context) error {
 			next := label
 			next.Worker, next.Made = keeper, uint64(time.Now().UnixMilli())
-			next.Asks = hasReferee(ctx, d.settings.API, d.at().String(), worker.At)
+			next.Asks = worker.Name != of.Worker && hasReferee(ctx, d.settings.API, d.at().String(), worker.At)
 			if err := set(next); err != nil {
 				return err
 			}

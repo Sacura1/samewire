@@ -103,6 +103,8 @@ struct flow_key {
 #define SKEW_SHOWN 2 /* `stamp` says something */
 #define SKEW_COPIED 8 /* those of the machine it was copied from: until it is heard itself */
 
+#define SKEW_LOST 16 /* it differed from the one that died on it: the client is told that it is over */
+
 /* What to add to a machine's numbers to have the client's. */
 struct skew {
     __u32 seq;
@@ -1169,9 +1171,12 @@ static __noinline int to_pair(struct __sk_buff *skb, __u64 network, __u32 addres
     }
     __u64 clock = bpf_ktime_get_ns();
     __u32 what = TO_ACTIVE, ask = is->seq, heard = is->ack;
+    key.machine = speaks;
+    struct skew *own = bpf_map_lookup_elem(&skews, &key);
+    int lost = own && own->is & SKEW_LOST;
     key.machine = other;
     struct skew *skew = bpf_map_lookup_elem(&skews, &key);
-    if (flow && flow->is & FLOW_APART && flow->whose != active) {
+    if (lost || (flow && flow->is & FLOW_APART && flow->whose != active)) {
         /* It was the other one's alone, and that one is gone. */
         room->bare = (struct bare){
             .from = address, .to = client, .from_port = is->key.port, .to_port = is->key.client_port,
@@ -1867,6 +1872,8 @@ static __noinline int for_the_client(struct __sk_buff *skb, __u64 network, __u32
     return seq;
 }
 
+#define IS_LOST 1 /* the packet is not for the holder */
+
 static __noinline int for_the_holder(struct __sk_buff *skb, __u64 network, __u32 machine) {
     if (!has_skew(skb, network, machine, 0, 0))
         return 0;
@@ -1877,10 +1884,24 @@ static __noinline int for_the_holder(struct __sk_buff *skb, __u64 network, __u32
     struct skew *skew = bpf_map_lookup_elem(&skews, &key);
     if (!skew)
         return 0;
+    if (skew->is & SKEW_LOST) {
+        struct segment *is = &room->segment;
+        __u32 at = holder_of(network, key.client);
+        skew->is |= SKEW_OVER;
+        skew->seen = bpf_ktime_get_ns();
+        room->bare = (struct bare){
+            .from = key.address, .to = key.client, .from_port = key.port, .to_port = key.client_port,
+            .seq = is->ack, .ack = is->end, .flags = TCP_RST | TCP_ACK,
+        };
+        if (!(is->flags & TCP_RST) && !make_bare(skb, 0) && !from_machine(skb, machine))
+            send_clone(skb, network, at ? at : key.client, 0);
+        return IS_LOST;
+    }
     hears(skew, &room->segment);
     room->speaking = *skew;
     as_its_own(room, &room->speaking);
-    return put_wanted(skb);
+    put_wanted(skb);
+    return 0;
 }
 
 /* ---- between the workers' daemons ---- */

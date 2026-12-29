@@ -32,6 +32,16 @@ while True:
         open(\"/misnamed\", \"a\").write(socket.gethostname() + chr(10))
     time.sleep(0.0005)
 ' >/dev/null 2>&1 &"
+# This one answers with the time, and so its two copies say different things.
+in_machine srv sh -c "nohup python3 -c '
+import socket, threading, time
+def answer(c):
+    while c.recv(99):
+        c.sendall(b\"%d\" % time.time_ns())
+s = socket.create_server((\"\", 5004))
+while True:
+    threading.Thread(target=answer, args=(s.accept()[0],), daemon=True).start()
+' >/dev/null 2>&1 &"
 ask c1 idle 3 75 100 100 & ask c1 upload 2 75 200000 100 & ask c1 download 2 75 100 200000 & sleep 2
 in_machine c1 sh -c "nohup python3 -c '$(cat "$here/client.py")' $vip >/dev/null 2>&1 &"
 $S standby "$(net a)" $vip > "$state/made" 2>&1 && ok "$(tail -n 1 "$state/made")" || no "no standby" "$(cat "$state/made")"
@@ -55,10 +65,28 @@ unbroken "20 connections made after the standby" fresh
 
 section "And that one dies too"
 [ "$(jobs -rp | wc -l)" = 3 ] && ok "while the first connections are at work" || no "the first connections are not at work" "$(jobs)"
+in_machine c1 sh -c "nohup python3 -c '
+import os, socket, time
+c = socket.create_connection((\"$vip\", 5004), 5)
+for _ in range(5):
+    c.sendall(b\"?\"); c.recv(99); time.sleep(0.1)
+open(\"/asked\", \"w\").close()
+while not os.path.exists(\"/now\"):
+    time.sleep(0.1)
+c.settimeout(20); since = time.time(); how = \"was answered\"
+try:
+    c.sendall(b\"?\"); c.recv(99)
+except OSError as e:
+    how = type(e).__name__
+open(\"/differs\", \"w\").write(\"%s after %.1f s\" % (how, time.time() - since))
+' >/dev/null 2>&1 &"
+until_ok 10 in_machine c1 test -e /asked
 kill_machine "$(holder_id "$second")"
 until_ok 10 sh -c "$S watch --once | grep -q '$run-a: $third took $vip over from $second'" && ok "the second standby took over" || no "it did not take over" "$($S status "$(net a)")"
 in_machine c1 touch /now
 until_ok 20 in_machine c1 grep -q "^3 " /quiet && ok "one on which nothing was said since before both died goes on" || no "one on which nothing was said is lost" "$(in_machine c1 cat /quiet)"
+until_ok 25 in_machine c1 test -s /differs; differs=$(in_machine c1 cat /differs)
+[[ "$differs" =~ ^ConnectionResetError\ after\ [0-4]\. ]] && ok "one on which the two said different things is told that it is over: $differs" || no "one on which the two said different things is not told so" "$differs"
 wait
 unbroken "3 connections from before the first standby" idle
 unbroken "2 that send without end" upload

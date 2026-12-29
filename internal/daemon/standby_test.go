@@ -57,20 +57,23 @@ func TestPace(t *testing.T) {
 
 // What a pair leaves behind is a connection that goes on: the next pair takes
 // it over in place, and with it go the numbers that the client knows it by.
-func TestASlowWorkerIsAvoided(t *testing.T) {
+func TestWhereAStandbyIsTried(t *testing.T) {
 	now := time.Now()
 	for _, is := range []struct {
-		slow    slowness
-		avoided bool
-		holds   time.Duration
+		slow  slowness
+		own   bool
+		place int
+		holds time.Duration
 	}{
-		{slowness{}, false, 5 * time.Second},
-		{slowness{1, now}, false, 10 * time.Second},
-		{slowness{2, now}, true, 20 * time.Second},
-		{slowness{5, now.Add(-time.Hour)}, false, 20 * time.Second},
+		{slowness{}, false, 0, 5 * time.Second},
+		{slowness{}, true, 2, 5 * time.Second},
+		{slowness{1, now}, false, 0, 10 * time.Second},
+		{slowness{2, now}, false, 1, 20 * time.Second},
+		{slowness{4, now}, false, 3, 20 * time.Second},
+		{slowness{5, now.Add(-time.Hour)}, false, 0, 20 * time.Second},
 	} {
-		if got := is.slow.isAvoided(now); got != is.avoided {
-			t.Errorf("%d times, %v ago: avoided is %v", is.slow.times, now.Sub(is.slow.last), got)
+		if got := is.slow.place(is.own, now); got != is.place {
+			t.Errorf("%d times, %v ago: place %d", is.slow.times, now.Sub(is.slow.last), got)
 		}
 		if got := is.slow.holds(); got != is.holds {
 			t.Errorf("%d times: holds for %v", is.slow.times, got)

@@ -705,8 +705,8 @@ int at_tap(struct __sk_buff *skb) {
         count(network, COUNT_MOVING, 1);
         /* The worker it is on knows its numbers, and nobody else: what may be
          * left here is of a machine that had the address before. */
-        if (is_here(network, holder))
-            for_the_holder(skb, network, holder);
+        if (is_here(network, holder) && for_the_holder(skb, network, holder))
+            return TC_ACT_SHOT;
         return deliver(skb, network, holder, 0);
     }
     if (from != own) {
@@ -806,8 +806,8 @@ int at_tunnel(struct __sk_buff *skb) {
     __u32 holder = holder_of(network, to);
     if (pair && !holder)
         holder = pair->machine[0];
-    if (holder)
-        for_the_holder(skb, network, holder);
+    if (holder && for_the_holder(skb, network, holder))
+        return TC_ACT_SHOT;
     return deliver(skb, network, holder ? holder : to, 1);
 }
 

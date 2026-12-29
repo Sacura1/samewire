@@ -80,6 +80,7 @@ const (
 
 	SkewOver   = 1
 	SkewCopied = 8
+	SkewLost   = 16
 
 	SideKnown = 1
 	SideEnds  = 4

@@ -30,7 +30,7 @@ holder() { vx machine list --json | jq -r --arg at "$1" --arg run "$run-" '.mach
 # there. Only the worker that keeps the pair says it: while one is made, nobody.
 apart() { { $S standby list "$(net a)" --json; [ -z "${THERE_SSH:-}" ] || ssh -n "$THERE_SSH" sudo samewire standby list "$(net a)" --json; } | jq -rs 'map(.[0].differing | values) | max'; }
 is_covered() { [ "$(apart)" = 0 ] && is_ready; }
-$S standby "$(net a)" $vip || no "no standby"
+$S standby "$(net a)" $vip # where that takes too long it says so, and is tried again
 until_ok 90 is_ready || no "no standby is ready" "$(now)"
 ask later ${LATER:-4} $lasts 1000 1000 &
 for each in 20 45; do in_machine c1 sh -c "nohup python3 -c '$(cat "$here/client.py")' $vip quiet$each $each >/dev/null 2>&1 &"; done
