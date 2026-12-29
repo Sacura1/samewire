@@ -1334,32 +1334,52 @@ func TestActiveAsks(t *testing.T) {
 }
 
 // The numbers of the machine a standby was copied from are for a connection it
-// is not known on, and not for one on which the two differ or that is new.
+// is not known on, and not for one on which the two differ or that is new. Before
+// the standby is known they take the place of what is left of another machine.
 func TestCopiedNumbersAreGiven(t *testing.T) {
 	w, _, p, s := setup(t, 2, 0, 0, 1)
 	keeper, giver := s.on, p.on
 	made := w.pairNow(keeper).Made
 	for i, is := range []struct {
-		flow  uint32
-		made  uint64
-		taken bool
-	}{{0, 0, true}, {FlowClient, made, true}, {FlowApart, made, false}, {FlowOpened, made, false}, {FlowApart, made + 1, true}} {
+		ready   bool
+		flow    uint32
+		made    uint64 // the flow's pair
+		has, of uint32 // the numbers there are, and the pair the new ones are for
+		want    uint32
+	}{
+		{want: 1},
+		{flow: FlowClient, made: made, want: 1},
+		{flow: FlowApart, made: made},
+		{flow: FlowOpened, made: made},
+		{flow: FlowApart, made: made + 1, want: 1},
+		{has: 7, want: 7},
+		{of: 1},
+		{ready: true, want: 1},
+		{ready: true, has: 7, want: 1},
+		{ready: true, has: 7, of: 1, want: 7},
+	} {
+		pair := w.pairNow(keeper)
+		if pair.Mode = PairLive; is.ready {
+			pair.Mode = PairReady
+		}
+		w.must(keeper.engine.Pairs.Put(pairKey, pair))
 		of := FlowKey{Network: pairKey.Network, Address: pairKey.Address, Client: 7, Port: 8, ClientPort: uint16(100 + i)}
 		if is.flow != 0 {
 			w.must(keeper.engine.Flows.Put(of, Flow{Made: is.made, Is: is.flow, Seen: monotonic()}))
 		}
 		of.Machine = uint32(s.address)
-		var got Skew
-		taken := false
-		for range 20 {
-			w.must(in(giver.space, func() error { return giver.engine.Give(of, Skew{Seq: 1, Is: SkewCopied}) }))
-			time.Sleep(50 * time.Millisecond)
-			if taken = keeper.engine.Skews.Lookup(of, &got) == nil; taken {
-				break
-			}
+		if is.has != 0 {
+			w.must(keeper.engine.Skews.Put(of, Skew{Seq: is.has, Seen: monotonic()}))
 		}
-		if taken != is.taken {
-			t.Errorf("flow %d of pair %d: taken is %v", is.flow, is.made, taken)
+		for range 5 {
+			w.must(in(giver.space, func() error {
+				return giver.engine.Give(of, Skew{Seq: 1, Is: SkewCopied, Made: uint32(made) + is.of})
+			}))
+			time.Sleep(50 * time.Millisecond)
+		}
+		var got Skew
+		if err := keeper.engine.Skews.Lookup(of, &got); err != nil && is.want != 0 || got.Seq != is.want {
+			t.Errorf("%d: got %d, not %d", i, got.Seq, is.want)
 		}
 	}
 }

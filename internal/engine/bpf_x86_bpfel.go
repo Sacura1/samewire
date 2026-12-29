@@ -301,16 +301,16 @@ type bpfServiceIs struct {
 }
 
 type bpfSkew struct {
-	_      structs.HostLayout
-	Seq    uint32
-	Clock  uint32
-	Sent   uint32
-	Stamp  uint32
-	Is     uint32
-	_      [4]byte
-	Seen   uint64
-	Got    uint32
-	Unused uint32
+	_     structs.HostLayout
+	Seq   uint32
+	Clock uint32
+	Sent  uint32
+	Stamp uint32
+	Is    uint32
+	_     [4]byte
+	Seen  uint64
+	Got   uint32
+	Made  uint32
 }
 
 type bpfTail struct {

@@ -112,7 +112,7 @@ struct skew {
     __u32 is;
     __u64 seen;
     __u32 got; /* how far the client has said it has all */
-    __u32 unused;
+    __u32 made; /* the pair, by the end of when it was made, for whose standby they were copied */
 };
 
 struct {
@@ -1930,8 +1930,14 @@ static __noinline int from_mover(struct __sk_buff *skb) {
         bpf_skb_load_bytes(skb, offsetof(struct numbers, skew), &skew, sizeof(skew)) ||
         !is_here(key.network, key.machine))
         return 0;
-    struct pair *pair = skew.is & SKEW_COPIED ? pair_of(key.network, key.address) : 0;
-    if (pair && pair->machine[!(pair->active & 1)] == key.machine) {
+    __u64 how = BPF_NOEXIST;
+    struct pair *pair = skew.made ? pair_of(key.network, key.address) : 0;
+    if (skew.made && (!pair || (__u32)pair->made != skew.made))
+        return 0;
+    if (pair && pair->mode == PAIR_READY) {
+        /* The standby is not known here yet, and what is kept for its address is another's. */
+        how = BPF_ANY;
+    } else if (pair && pair->machine[!(pair->active & 1)] == key.machine) {
         struct flow_key of = key;
         of.machine = 0;
         struct flow *flow = bpf_map_lookup_elem(&flows, &of);
@@ -1941,7 +1947,7 @@ static __noinline int from_mover(struct __sk_buff *skb) {
     }
     /* It is said several times, and what is known since is newer. */
     skew.seen = bpf_ktime_get_ns();
-    bpf_map_update_elem(&skews, &key, &skew, BPF_NOEXIST);
+    bpf_map_update_elem(&skews, &key, &skew, how);
     return 0;
 }
 

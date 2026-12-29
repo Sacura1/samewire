@@ -5,7 +5,8 @@
 # is a standby. On two something is said only every 20 and 45 seconds, so machines
 # come and go without having heard a word on them. Every answer on one is a digest of all that was ever said on it,
 # so nothing can be lost, doubled or changed unseen. With THERE, the name of
-# another worker, the client runs on that; THERE_SSH is how ssh reaches it.
+# another worker, the client runs on that; THERE_SSH is how ssh reaches it. Each
+# kill comes up to 3 seconds after the standby is ready, or always PAUSE.
 . "$(dirname "$0")/lib.sh"
 trap finish EXIT
 S="sudo samewire"
@@ -38,7 +39,7 @@ sleep 2
 section "$kills kills, with virtax $(vx version | cut -d' ' -f2 | tr -d ,) and $(sudo samewire doctor | grep -o 'version .*')"
 for i in $(seq "$kills"); do
   until_ok 90 is_ready || { no "kill $i: no standby is ready" "$(now)"; break; }
-  sleep $((RANDOM % 3)).$((RANDOM % 10))
+  sleep "${PAUSE:-$((RANDOM % 3)).$((RANDOM % 10))}"
   is_covered || { uncovered=$((${uncovered:-0} + 1)); until_ok 90 is_covered || { no "kill $i: not every connection has a standby" "$(now)"; break; }; }
   dead=$active; next=$standby; machine=$(holder "$dead"); began=$(clock)
   # Virtax may not answer for a while: the kill counts once it has done it.

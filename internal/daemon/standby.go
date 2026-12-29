@@ -133,7 +133,7 @@ func (d *Daemon) keepPairs(state *virtax.State, now time.Time) error {
 			}
 			if pair.Mode == engine.PairLive && now.Sub(is.live) < standbyMeets && now.Sub(is.gave) >= copiedEvery && on(label.Active).Kind == virtax.Here {
 				is.gave = now
-				if err := d.giveCopied(key, pair, virtax.AddressOf(label.Worker) == here); err != nil {
+				if err := d.giveCopied(key, pair.Made, pair.Machine[0], pair.Machine[1], virtax.AddressOf(label.Worker) == here); err != nil {
 					return fmt.Errorf("giving a standby's worker its numbers: %w", err)
 				}
 			}
@@ -304,10 +304,10 @@ func (d *Daemon) putPair(key engine.MovingKey, label policy.Standby, is *standby
 	}
 	if next.Mode == engine.PairLive {
 		is.live = now
-		d.forgetNumbers(next.Machine[1])
+		d.forgetNumbers(next.Machine[1], next.Made)
 		active := virtax.Address(next.Machine[0])
 		if _, moving := d.moved[active]; !moving && d.state.Nets[active].Kind == virtax.There {
-			d.forgetNumbers(next.Machine[0]) // its own worker has them
+			d.forgetNumbers(next.Machine[0], 0) // its own worker has them
 		}
 	}
 	if err := d.engine.Pairs.Put(key, next); err != nil {
@@ -318,13 +318,14 @@ func (d *Daemon) putPair(key engine.MovingKey, label policy.Standby, is *standby
 
 // forgetNumbers drops the numbers of connections kept for an address that a
 // machine has just been given. They are of one that had it before, and with
-// them the new one's would be taken for what they are not.
-func (d *Daemon) forgetNumbers(machine uint32) {
+// them the new one's would be taken for what they are not. Those it was given as
+// the standby of the pair that was `made` stay.
+func (d *Daemon) forgetNumbers(machine uint32, made uint64) {
 	var of engine.FlowKey
 	var skew engine.Skew
 	var old []engine.FlowKey
 	for entries := d.engine.Skews.Iterate(); entries.Next(&of, &skew); {
-		if of.Machine == machine {
+		if of.Machine == machine && (made == 0 || skew.Made != uint32(made)) {
 			old = append(old, of)
 		}
 	}
@@ -374,7 +375,10 @@ func (d *Daemon) handOver(state *virtax.State, now time.Time) error {
 		}
 		if now.Sub(since) > movedFor {
 			given = append(given, of)
-		} else if err := d.engine.Give(of, skew); err != nil {
+			continue
+		}
+		skew.Made = 0 // it is not for a standby that is being made
+		if err := d.engine.Give(of, skew); err != nil {
 			return fmt.Errorf("handing over a moved machine's connections: %w", err)
 		}
 	}
@@ -406,17 +410,22 @@ func (d *Daemon) meet(state *virtax.State, key engine.MovingKey, pair engine.Pai
 // giveCopied gives the worker of a new standby the numbers of the machine it is
 // a copy of. A connection on which nothing is said for as long as the standby is
 // one tells nobody how the two number, and is not to end when it takes over.
-func (d *Daemon) giveCopied(key engine.MovingKey, pair engine.Pair, here bool) error {
+// It is done before the standby may take over, and a few times after, as what is
+// said to another worker may be lost.
+func (d *Daemon) giveCopied(key engine.MovingKey, made uint64, active, standby uint32, here bool) error {
 	var of engine.FlowKey
 	var skew engine.Skew
 	all := map[engine.FlowKey]engine.Skew{}
 	for entries := d.engine.Skews.Iterate(); entries.Next(&of, &skew); {
-		if of.Network == key.Network && of.Address == key.Address && of.Machine == pair.Machine[0] {
+		if of.Network == key.Network && of.Address == key.Address && of.Machine == active {
 			skew.Is |= engine.SkewCopied
-			of.Machine = pair.Machine[1]
+			skew.Made = uint32(made)
+			of.Machine = standby
 			all[of] = skew
 		}
 	}
+	var pair engine.Pair
+	live := d.engine.Pairs.Lookup(key, &pair) == nil && pair.Mode != engine.PairReady
 	for of, skew := range all {
 		if !here {
 			if err := d.engine.Give(of, skew); err != nil {
@@ -425,16 +434,22 @@ func (d *Daemon) giveCopied(key engine.MovingKey, pair engine.Pair, here bool) e
 			continue
 		}
 		// As the program does with what another worker gives.
+		skew.Seen = monotonic()
+		if !live {
+			if err := d.engine.Skews.Put(of, skew); err != nil {
+				return err
+			}
+			continue
+		}
 		with := of
 		with.Machine = 0
 		isOwn := func() bool {
 			var flow engine.Flow
-			return d.engine.Flows.Lookup(with, &flow) == nil && flow.Made == pair.Made && flow.Is&(engine.FlowApart|engine.FlowOpened) != 0
+			return d.engine.Flows.Lookup(with, &flow) == nil && flow.Made == made && flow.Is&(engine.FlowApart|engine.FlowOpened) != 0
 		}
 		if isOwn() {
 			continue
 		}
-		skew.Seen = monotonic()
 		if d.engine.Skews.Update(of, skew, ebpf.UpdateNoExist) == nil && isOwn() {
 			if d.engine.Skews.Lookup(of, &skew) == nil && skew.Is&engine.SkewCopied != 0 {
 				_ = d.engine.Skews.Delete(of)
@@ -742,6 +757,15 @@ func (d *Daemon) makeStandbyOn(ctx context.Context, network policy.Policy, label
 			}
 			if !next.Standby.IsValid() {
 				return fmt.Errorf("%s has no address", copied.Name)
+			}
+			d.mutex.Lock()
+			err := errors.New("virtax's worker has gone")
+			if d.engine != nil {
+				err = d.giveCopied(key, next.Made, key32(next.Active), key32(next.Standby), virtax.AddressOf(keeper) == d.state.Config.Underlay)
+			}
+			d.mutex.Unlock()
+			if err != nil {
+				return fmt.Errorf("giving its worker the numbers of the connections: %w", err)
 			}
 			return set(next)
 		},
