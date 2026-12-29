@@ -1229,6 +1229,7 @@ func (d *Daemon) standbyEvent(e event) {
 		happening.Kind = "standby lost"
 	case engine.Apart:
 		happening.Kind = "differs"
+		d.lookNow()
 		d.tell(happening)
 		return
 	}

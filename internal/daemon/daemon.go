@@ -28,6 +28,7 @@ import (
 
 const (
 	lookEvery   = 200 * time.Millisecond
+	lookSoon    = 10 * time.Millisecond
 	askEvery    = 2 * time.Second
 	mostReads   = 4 // questions for the labels at a time
 	checkEvery  = 2 * time.Second
@@ -110,6 +111,7 @@ type Daemon struct {
 	unknown  bool
 	looks    uint64        // done without a failure
 	idle     bool          // there is no worker to run beside
+	soon     chan struct{} // there is something to look at before the next look is due
 	hurry    chan struct{} // another worker says the labels have changed
 	standbys map[holding]*standbyState
 	leaving  map[uint64]time.Time // pairs that no label names, by when they were made: since when
@@ -141,7 +143,7 @@ func Run(ctx context.Context, settings Settings, log *slog.Logger) error {
 		settings: settings, log: log,
 		policies: map[uint64]policy.Policy{}, problems: map[string]string{},
 		watchers: map[chan Happening]struct{}{}, asleep: map[virtax.Address][]virtax.Address{}, refresh: make(chan chan error),
-		hurry: make(chan struct{}, 1), standbys: map[holding]*standbyState{}, leaving: map[uint64]time.Time{}, moved: map[virtax.Address]time.Time{}, tooSlow: map[string]slowness{},
+		soon: make(chan struct{}, 1), hurry: make(chan struct{}, 1), standbys: map[holding]*standbyState{}, leaving: map[uint64]time.Time{}, moved: map[virtax.Address]time.Time{}, tooSlow: map[string]slowness{},
 		twins: map[holding]*twinned{},
 	}
 	wire, err := openWire()
@@ -248,7 +250,18 @@ func (d *Daemon) runBeside(ctx context.Context) error {
 			d.sayAway()
 			return nil
 		case <-look.C:
+		case <-d.soon:
+			time.Sleep(lookSoon) // not one after the other without end
 		}
+	}
+}
+
+// lookNow has the next look come soon. A pair is made and updated in some steps
+// that each wait for one.
+func (d *Daemon) lookNow() {
+	select {
+	case d.soon <- struct{}{}:
+	default:
 	}
 }
 
@@ -883,6 +896,7 @@ func (d *Daemon) readPolicies(ctx context.Context) error {
 		return nil
 	}
 	d.policies, d.apiAt, d.known = policies, time.Now(), asked
+	d.lookNow()
 	for _, is := range policies {
 		for _, problem := range is.Problems {
 			if d.problems["network "+is.ID] != problem {
