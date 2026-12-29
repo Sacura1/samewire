@@ -62,14 +62,18 @@ func TestASlowWorkerIsAvoided(t *testing.T) {
 	for _, is := range []struct {
 		slow    slowness
 		avoided bool
+		holds   time.Duration
 	}{
-		{slowness{}, false},
-		{slowness{1, now}, false},
-		{slowness{2, now}, true},
-		{slowness{5, now.Add(-time.Hour)}, false},
+		{slowness{}, false, 5 * time.Second},
+		{slowness{1, now}, false, 10 * time.Second},
+		{slowness{2, now}, true, 20 * time.Second},
+		{slowness{5, now.Add(-time.Hour)}, false, 20 * time.Second},
 	} {
 		if got := is.slow.isAvoided(now); got != is.avoided {
 			t.Errorf("%d times, %v ago: avoided is %v", is.slow.times, now.Sub(is.slow.last), got)
+		}
+		if got := is.slow.holds(); got != is.holds {
+			t.Errorf("%d times: holds for %v", is.slow.times, got)
 		}
 	}
 }

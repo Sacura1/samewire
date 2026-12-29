@@ -29,16 +29,18 @@ import (
 // end known: whether the standby took over or was lost, the label names one
 // machine again, and another standby is made of that.
 const (
-	standbyGone   = 400 * time.Millisecond // how long virtax must not know a machine of a pair
-	standbyMaking = 5 * time.Minute        // more than this, and its maker has gone
-	standbyHolds  = 10 * time.Second       // for how long clients wait for a copy to run, at the most
-	standbySays   = 2 * time.Second        // for how long the label waits for one that took over to say so
-	standbyMeets  = 3 * time.Second        // for how long a new one is asked where it is in each connection
-	standbyAgain  = 3 * time.Second        // before the next is made, and twice that after each failure
-	standbyRarest = 2 * time.Minute
-	keeperSilent  = 1500 * time.Millisecond // so long, and it does not keep the pair any more
-	keeperLooks   = 5 * time.Second         // it has seen by then that the label has changed
-	dismissing    = 20 * time.Second        // for as long, and as often, one is tried to be removed
+	standbyGone    = 400 * time.Millisecond // how long virtax must not know a machine of a pair
+	standbyMaking  = 5 * time.Minute        // more than this, and its maker has gone
+	standbyHolds   = 5 * time.Second        // for how long clients wait for a copy to run, and twice that after each time it was too short
+	standbyLongest = 20 * time.Second       // but no longer
+	standbyRests   = 15 * time.Second       // after that, so that every client is heard before it may have to wait again
+	standbySays    = 2 * time.Second        // for how long the label waits for one that took over to say so
+	standbyMeets   = 3 * time.Second        // for how long a new one is asked where it is in each connection
+	standbyAgain   = 3 * time.Second        // before the next is made, and twice that after each failure
+	standbyRarest  = 2 * time.Minute
+	keeperSilent   = 1500 * time.Millisecond // so long, and it does not keep the pair any more
+	keeperLooks    = 5 * time.Second         // it has seen by then that the label has changed
+	dismissing     = 20 * time.Second        // for as long, and as often, one is tried to be removed
 
 	copiedEvery  = 500 * time.Millisecond // and so often those of a machine that was copied, while the copy is met
 	movedFor     = 3 * time.Second        // the numbers of a moved machine are said again and again
@@ -577,7 +579,11 @@ func (d *Daemon) freeStandby(is *standbyState, err error) {
 		is.failed, is.why = 0, ""
 		return
 	}
-	is.next = time.Now().Add(min(standbyAgain<<min(is.failed, 6), standbyRarest))
+	again := min(standbyAgain<<min(is.failed, 6), standbyRarest)
+	if errors.Is(err, errStandbySlow) {
+		again = max(again, standbyRests)
+	}
+	is.next = time.Now().Add(again)
 	is.failed++
 	is.why = err.Error()
 	d.log.Warn("no standby yet", "why", err, "try", is.failed)
@@ -693,12 +699,17 @@ func (d *Daemon) makeStandby(network policy.Policy, label policy.Standby) error 
 	return errors.Join(failures...)
 }
 
-var errStandbySlow = fmt.Errorf("the copy did not run within %v: the clients go on without it", standbyHolds)
+var errStandbySlow = errors.New("the copy did not run in time: the clients go on without it")
 
 // slowness is how often in a row a worker did not have a copy run in time.
 type slowness struct {
 	times int
 	last  time.Time
+}
+
+// holds is for how long clients may be held for the next copy there.
+func (s slowness) holds() time.Duration {
+	return min(standbyHolds<<min(s.times, 6), standbyLongest)
 }
 
 // isAvoided reports whether others are to be tried first. Once may have been
@@ -737,7 +748,10 @@ func (d *Daemon) makeStandbyOn(ctx context.Context, network policy.Policy, label
 			}
 			// Were virtax to hang now, they would hang with it. The label goes
 			// back first, and only then is what was made removed.
-			late = time.AfterFunc(standbyHolds, func() {
+			d.mutex.Lock()
+			holds := d.tooSlow[worker.Name].holds()
+			d.mutex.Unlock()
+			late = time.AfterFunc(holds, func() {
 				defer close(ended)
 				if err := d.setStandby(network, next, &label); !errors.Is(err, errStandbyChanged) {
 					isLate.Store(true)
