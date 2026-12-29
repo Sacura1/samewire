@@ -44,9 +44,11 @@ func Give(ctx context.Context, api virtax.API, machine virtax.Machine, addresses
 	return err
 }
 
-// Hostname is the name the machine's programs know it by.
-func Hostname(ctx context.Context, api virtax.API, machine virtax.Machine) (string, error) {
-	out, err := run(ctx, api, machine, "@hostname")
+// Keep gives the name the machine's programs know it by, and has a copy of the
+// machine that is taken now keep it. Virtax calls the copy by its own name as it
+// starts, and without this its programs would see that until Become.
+func Keep(ctx context.Context, api virtax.API, machine virtax.Machine, copied string) (string, error) {
+	out, err := run(ctx, api, machine, "@hostname", "@keep="+copied)
 	return strings.TrimSpace(string(out)), err
 }
 

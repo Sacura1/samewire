@@ -52,10 +52,6 @@ func (f Forker) MakeTwin(ctx context.Context, twin Twin) (copied virtax.Machine,
 	if twin.Of.Phase != "running" {
 		return copied, 0, fmt.Errorf("%s is %s", twin.Of.Name, twin.Of.Phase)
 	}
-	hostname, err := guest.Hostname(ctx, f.API, twin.Of)
-	if err != nil {
-		return copied, 0, err
-	}
 	machines, err := f.API.Machines(ctx)
 	if err != nil {
 		return copied, 0, err
@@ -83,6 +79,10 @@ func (f Forker) MakeTwin(ctx context.Context, twin Twin) (copied virtax.Machine,
 		return copied, 0, err
 	}
 	if err := f.warm(ctx, only, name, written); err != nil {
+		return copied, 0, err
+	}
+	hostname, err := guest.Keep(ctx, f.API, twin.Of, name)
+	if err != nil {
 		return copied, 0, err
 	}
 	if err := twin.Before(ctx); err != nil {

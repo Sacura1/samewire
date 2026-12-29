@@ -23,6 +23,15 @@ in_machine srv ip address add $vip/32 dev eth0; in_machine srv arping -q -U -c 1
 until_ok 8 in_machine c1 ping -c 1 -W 1 $vip
 
 section "A standby is made while the machine works"
+# It looks at its machine's name all the time, and notes every other one.
+in_machine srv sh -c "nohup python3 -c '
+import socket, time
+own = socket.gethostname()
+while True:
+    if socket.gethostname() != own:
+        open(\"/misnamed\", \"a\").write(socket.gethostname() + chr(10))
+    time.sleep(0.0005)
+' >/dev/null 2>&1 &"
 ask c1 idle 3 75 100 100 & ask c1 upload 2 75 200000 100 & ask c1 download 2 75 100 200000 & sleep 2
 in_machine c1 sh -c "nohup python3 -c '$(cat "$here/client.py")' $vip >/dev/null 2>&1 &"
 $S standby "$(net a)" $vip > "$state/made" 2>&1 && ok "$(tail -n 1 "$state/made")" || no "no standby" "$(cat "$state/made")"
@@ -31,6 +40,7 @@ sleep 4; $S status "$(net a)" | grep -i standby | sed 's/^/        /'
 differing=$(standby differing) # the standby's worker counts them, and this may be another
 [ "$differing" = null ] && differing=$(ssh -n "$THERE_SSH" "sudo samewire standby list $(net a) --json" | jq -r '.[0].differing')
 is "no connection differs" "$differing" 0
+is "its programs never saw another hostname" "$(vx machine exec "$(holder_id "$(standby standby)")" -- sh -c 'hostname; cat /misnamed 2>/dev/null | wc -l' | tr -d '\r' | tr '\n' ' ')" "$run-srv 0 "
 
 section "Its machine dies in the middle of it"
 ask c1 fresh 20 20 1000 5000 & fresh=$!; sleep 3
