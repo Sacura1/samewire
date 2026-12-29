@@ -41,7 +41,7 @@ What the tests do to it, on real virtax, while clients check every byte they get
 | The server it runs on freezes, and comes back 28 seconds later | 382,951 answers with the freeze on either side, none broken, longest wait 4.0 s |
 | It is moved live to another server and back | none broken, longest wait 0.8 s |
 | Samewire itself is killed or restarted on either server | none broken, longest wait 0.2 s, and the standby stays |
-| The two servers are cut off from each other, and both live, with virtax's control on a third | one of the two machines goes on after 0.9 to 1.7 s, and never both |
+| The two servers are cut off from each other, and both live, with virtax's control on a third | one of the two machines goes on after 0.9 to 1.7 s, and never both. With the control on one of the two, both would answer, and Samewire warns of it |
 
 These are [test/standby.sh](test/standby.sh), [test/kills.sh](test/kills.sh), [test/databases.sh](test/databases.sh), [test/tls.sh](test/tls.sh), [test/upkeep.sh](test/upkeep.sh) and [test/split.sh](test/split.sh), and [results](results) has what they said. The frozen server was done by hand, as it takes a server to freeze.
 
@@ -155,7 +155,7 @@ What we ran is in [results](results), a log for each round. `./test/kills.py` co
 
 - **TCP that outlives its machine, without the machine knowing.** Two copies of a running machine get the same input. A packet program compares what the two say on each connection, translates between their sequence numbers, timestamps and acknowledgements, and lets the client hear the active one alone. Neither the guest's kernel, nor the service, nor the client takes part.
 - **A standby made from a machine at work.** It starts as a copy of the memory, so it has the connections that were open before anyone asked for a standby. After a takeover the next standby is made by itself.
-- **Never two that answer.** When two servers lose each other, neither goes on before virtax's control has settled which, if that runs on a third. That takes some 20 milliseconds, and only when a whole server is silent.
+- **One that answers, when a third server can settle it.** When two servers lose each other but both live, neither goes on before virtax's control has settled which. That takes some 20 milliseconds, and only when a whole server is silent. It needs the control on a third server, or on three or more. When it runs on one of the two, nobody can settle it, and both machines answer until the servers meet again: `samewire standby` warns of that when it makes such a standby, and `standby list` and `status` say so.
 - **An eBPF engine ahead of virtax's own.** Virtax attaches a program to each machine's tap that drops broadcast, multicast and foreign addresses. Samewire attaches ahead of it, takes just those packets, and leaves all others to virtax. It reads virtax's own maps to know who is on which network, so the two cannot disagree.
 - **Isolation that does not trust the packet.** A packet's network follows from the tap it came from, never from what it says. A machine can only hold addresses you allowed on its network, and two networks can use the same address.
 - **Multicast that is not a flood.** Samewire asks machines for their groups and copies a group's packets only to its members. Each machine has a limit on what it sends to everyone.

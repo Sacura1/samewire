@@ -1,6 +1,6 @@
 # Results
 
-What the tests said, unedited but for one server's address, on virtax 0.1.25 with Samewire `4d14d84` built from a fresh clone. The server is one of 4 processors and 16 GiB; the two servers are workers of a cluster whose control runs on a third.
+What the tests said, unedited but for one server's address, on virtax 0.1.25 with Samewire `4d14d84` built from a fresh clone. `split.sh` was run again after that, when the warning that both may answer was added. The server is one of 4 processors and 16 GiB; the two servers are workers of a cluster whose control runs on a third.
 
 ## Ten thousand kills
 
@@ -32,7 +32,7 @@ Late answers were made by a script in the place of `vx`, which asks at once and 
 
 | Test | One server | Two servers |
 | - | - | - |
-| [`test/split.sh`](../test/split.sh), the servers cut off from each other | | [18 passed](two-servers-split.log) |
+| [`test/split.sh`](../test/split.sh), the servers cut off from each other | | [19 passed](two-servers-split.log) |
 | [`test/standby.sh`](../test/standby.sh) | [18 passed](one-server-standby.log) | [18 passed](two-servers-standby.log) |
 | [`test/databases.sh`](../test/databases.sh) | [9 passed](one-server-databases.log) | [9 passed](two-servers-databases.log) |
 | [`test/tls.sh`](../test/tls.sh), new TLS connections, each followed by a death | [16 passed](one-server-tls.log) | [16 passed](two-servers-tls.log) |

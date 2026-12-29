@@ -35,6 +35,7 @@ $S standby "$(net a)" $vip || no "no standby"
 now() { $S standby list "$(net a)" --json | jq -r ".[0] | .state + \" \" + .active + \" \" + (.standby // \"\")"; }
 is_ready() { read -r how active standby < <(now); [ "$how" = ready ]; }
 [ "$($S standby list "$(net a)" --json | jq -r '.[0].referee')" = true ] && ok "virtax's control is to settle who goes on" || no "nobody settles who goes on" "$($S status "$(net a)")"
+[ "$($S standby list "$(net a)" --json | jq -r '.[0].both_may_answer')" = false ] && ok "so there is no warning that both may answer" || no "it says that both may answer" "$($S status "$(net a)")"
 is_on() { vx machine list --json | jq -r --arg at "$1" '.machines[] | select(any(.shape.devices[]; .address == $at)) | .on'; }
 
 # What follows is run while the client on either worker writes to a file on its

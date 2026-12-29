@@ -1087,9 +1087,24 @@ type StandbyStatus struct {
 	State   string `json:"state"`            // wanted, making, ready, or taking over
 	Why     string `json:"why,omitempty"`    // there is none yet
 	Referee bool   `json:"referee"`          // virtax's control settles who goes on when the workers lose each other
+	Both    bool   `json:"both_may_answer"`  // nobody does, though they are on two workers
 	// Connections are known on the standby's worker alone.
 	Connections *int `json:"connections,omitempty"`
 	Differing   *int `json:"differing,omitempty"`
+}
+
+// bothMayAnswer reports whether the two of a pair are on different workers and
+// nobody would settle which of them goes on if those lost each other.
+func bothMayAnswer(label policy.Standby, state *virtax.State) bool {
+	net, known := state.Nets[virtax.AddressOf(label.Active)]
+	if !known || label.Asks || !label.Standby.IsValid() {
+		return false
+	}
+	worker := state.Config.Underlay
+	if net.Kind == virtax.There {
+		worker = net.Worker()
+	}
+	return worker != virtax.AddressOf(label.Worker)
 }
 
 func (d *Daemon) standbyStatus(network policy.Policy) []StandbyStatus {
@@ -1104,6 +1119,7 @@ func (d *Daemon) standbyStatus(network policy.Policy) []StandbyStatus {
 		}
 		if label.Standby.IsValid() {
 			is.State, is.Standby, is.Referee = "ready", label.Standby.String(), label.Asks
+			is.Both = d.state != nil && bothMayAnswer(label, d.state)
 		}
 		var pair engine.Pair
 		key := engine.MovingKey{Network: network.Number, Address: uint32(virtax.AddressOf(label.Address))}

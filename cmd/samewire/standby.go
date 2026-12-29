@@ -19,6 +19,12 @@ import (
 	"github.com/Sacura1/samewire/internal/virtax"
 )
 
+const bothAnswer = `warning: if the two servers lose each other while both live, both machines answer
+until they meet again. Virtax's control settles which one goes on only when it
+runs on a third server, or on three or more. A server's death is not
+affected: the standby takes over as always.
+`
+
 func sayStandby(is daemon.StandbyStatus) string {
 	switch is.State {
 	case "ready":
@@ -28,6 +34,9 @@ func sayStandby(is daemon.StandbyStatus) string {
 		}
 		if is.Differing != nil && *is.Differing > 0 {
 			said += fmt.Sprintf(" (and not %d, on which the two differ)", *is.Differing)
+		}
+		if is.Both {
+			said += "; if the two servers lose each other, both machines answer"
 		}
 		return said
 	case "making":
@@ -136,6 +145,9 @@ func makeStandby(ctx context.Context, is config, named, text string) error {
 			}
 			if each.State == "ready" {
 				fmt.Printf("%s is ready to take %s over from %s, after %.1f s\n", each.Standby, text, each.Active, time.Since(began).Seconds())
+				if each.Both {
+					fmt.Fprint(os.Stderr, bothAnswer)
+				}
 				return nil
 			}
 			if each.State == "wanted" && each.Why != "" {

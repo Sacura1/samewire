@@ -3,11 +3,14 @@
 package daemon
 
 import (
+	"net/netip"
 	"slices"
 	"testing"
 	"time"
 
 	"github.com/Sacura1/samewire/internal/engine"
+	"github.com/Sacura1/samewire/internal/policy"
+	"github.com/Sacura1/samewire/internal/virtax"
 )
 
 // made gives the seconds at which standbys are made anew in `length`, when
@@ -100,6 +103,36 @@ func TestWhatIsOver(t *testing.T) {
 	} {
 		if got := isOver(is.flow, is.hasPair, is.silent); got != is.over {
 			t.Errorf("%s: over is %v", is.what, got)
+		}
+	}
+}
+
+func TestBothMayAnswer(t *testing.T) {
+	at := netip.MustParseAddr
+	here, there, third := at("10.9.0.1"), at("10.9.0.2"), at("10.9.0.3")
+	mine, theirs := at("10.200.0.2"), at("10.200.0.3")
+	state := &virtax.State{Nets: map[virtax.Address]virtax.Net{
+		virtax.AddressOf(mine):   {},
+		virtax.AddressOf(theirs): {Kind: virtax.There, Place: uint32(virtax.AddressOf(there))},
+	}}
+	state.Config.Underlay = virtax.AddressOf(here)
+	ready := at("10.200.0.9")
+	for _, is := range []struct {
+		what  string
+		label policy.Standby
+		want  bool
+	}{
+		{"active here, standby there", policy.Standby{Active: mine, Standby: ready, Worker: there}, true},
+		{"active there, standby here", policy.Standby{Active: theirs, Standby: ready, Worker: here}, true},
+		{"seen from a third", policy.Standby{Active: theirs, Standby: ready, Worker: third}, true},
+		{"both here", policy.Standby{Active: mine, Standby: ready, Worker: here}, false},
+		{"both there", policy.Standby{Active: theirs, Standby: ready, Worker: there}, false},
+		{"the control settles it", policy.Standby{Active: mine, Standby: ready, Worker: there, Asks: true}, false},
+		{"not there yet", policy.Standby{Active: mine, Worker: there}, false},
+		{"active unknown", policy.Standby{Active: at("10.200.0.7"), Standby: ready, Worker: there}, false},
+	} {
+		if got := bothMayAnswer(is.label, state); got != is.want {
+			t.Errorf("%s: %v", is.what, got)
 		}
 	}
 }
