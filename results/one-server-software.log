@@ -2,7 +2,7 @@
 keepalived: two routers and one address
   ok    one of them, and one alone, is the master
   ok    the address answers
-  ok    the master is killed: the other has the address after about 3.5 s
+  ok    the master is killed: the other has the address after about 3.4 s
   ok    samewire watch tells it
 
 avahi: a name found by multicast DNS

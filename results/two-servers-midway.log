@@ -1,0 +1,66 @@
+copying 10.200.0.4, which holds 192.168.90.75
+10.200.0.5 is ready to take 192.168.90.75 over from 10.200.0.4, after 3.2 s
+
+Cut off, 1
+  ok    the machine that was cut off is silent
+  ok    the connection from the other worker goes on
+  ok    and each number had its own answer
+
+Cut off, 2
+  ok    the machine that was cut off is silent
+  ok    the connection from the other worker goes on
+  ok    and each number had its own answer
+
+Cut off, 3
+  ok    the machine that was cut off is silent, in the middle of an update
+  ok    the connection from the other worker goes on
+  ok    and each number had its own answer
+
+Cut off, 4
+  ok    the machine that was cut off is silent
+  ok    the connection from the other worker goes on
+  ok    and each number had its own answer
+
+Cut off, 5
+  ok    the machine that was cut off is silent, in the middle of an update
+  ok    the connection from the other worker goes on
+  ok    and each number had its own answer
+
+Cut off, 6
+  ok    the machine that was cut off is silent
+  ok    the connection from the other worker goes on
+  ok    and each number had its own answer
+
+Cut off, 7
+  ok    the machine that was cut off is silent
+  ok    the connection from the other worker goes on
+  ok    and each number had its own answer
+
+Cut off, 8
+  ok    the machine that was cut off is silent, in the middle of an update
+  ok    the connection from the other worker goes on
+  ok    and each number had its own answer
+
+Cut off, 9
+  ok    the machine that was cut off is silent
+  ok    the connection from the other worker goes on
+  ok    and each number had its own answer
+
+Cut off, 10
+  ok    the machine that was cut off is silent, in the middle of an update
+  ok    the connection from the other worker goes on
+  ok    and each number had its own answer
+
+Cut off, 11
+  ok    the machine that was cut off is silent, in the middle of an update
+  ok    the connection from the other worker goes on
+  ok    and each number had its own answer
+
+Cut off, 12
+  ok    the machine that was cut off is silent, in the middle of an update
+  ok    the connection from the other worker goes on
+  ok    and each number had its own answer
+
+6 of 12 cuts came in the middle of an update
+
+36 passed, 0 failed

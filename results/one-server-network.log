@@ -20,7 +20,7 @@ A group reaches the machines that joined it
   ok    224.0.0.0/24 reaches every card
 
 One machine cannot flood the others
-  ok    5000 at once became 105
+  ok    5000 at once became 108
   ok    another machine is not held back by it
 
 An address moves between machines

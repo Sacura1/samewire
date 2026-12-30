@@ -25,9 +25,11 @@ $ sudo samewire watch
 14:59:04.197  shop: 10.200.0.5 is ready to take 192.168.90.50 over from 10.200.0.4
 ```
 
-We killed the machine that has the address **10,150 times**, 50 times in a row under the same 17 open connections, and no connection broke. Half of the pauses were under a second, 998 of 1000 under four, and the longest was 13. Each square is one kill, and [the logs](results/kills) are there to count again:
+We killed the machine that has the address **10,150 times**, 50 times in a row under the same 17 open connections, and no connection broke. Half of the pauses were under a second, 998 of 1000 under four, and the longest was 13. Each square is one kill, and [the logs](results/kills) are there to count again. That was on virtax as it comes, before we changed it:
 
 ![Every one of the 10,150 kills, coloured by how long the clients waited](results/kills.svg)
+
+With the change to virtax we ran [1,000 more](results/README.md#a-thousand-more-with-the-change-to-virtax), each with a new TLS connection. 750 came once that one had its standby, and nothing broke. The other 250 came on purpose just as it was opened: 102 of those newest connections ended with their machine, and every other one went on.
 
 What the tests do to it, on real virtax, while clients check every byte they get:
 
@@ -37,13 +39,14 @@ What the tests do to it, on real virtax, while clients check every byte they get
 | Its successor is killed too, some 20 seconds later | none broken, longest wait 1.8 s |
 | Whichever machine has the address is killed 50 times in a row, with the same 17 connections open all along, and that 203 times over | none broken in 10,150 kills; median wait 1.0 s on one server and 0.9 s on two, longest 6.6 s and 13.1 s |
 | It is killed in the middle of a PostgreSQL session with a temporary table, 300 Redis `INCR`s and a 48 MB download over TLS | the same session goes on, every `INCR` counted once, the file is intact |
-| A new TLS connection is opened and the machine killed, 8 times, while all those before stay open | none broken; a new one is covered at once; if the service gives each copy other keys, after some 7 s, and later ones in quick succession after up to 42 s |
+| A new TLS connection is opened and the machine killed, 8 times, while all those before stay open | none broken; a new one is covered after 0.3 s, or 0.7 s on two servers. If the service gives each copy other keys it takes 1 to 1.5 s, at the most 2.4; on virtax as it comes 12 s, and up to 41 |
+| The active machine's server is cut off while its standby is being updated, 12 times | the standby goes on with the connections, and the machine that was cut off is silent |
 | The server it runs on freezes, and comes back 28 seconds later | 382,951 answers with the freeze on either side, none broken, longest wait 4.0 s |
 | It is moved live to another server and back | none broken, longest wait 0.8 s |
 | Samewire itself is killed or restarted on either server | none broken, longest wait 0.2 s, and the standby stays |
 | The two servers are cut off from each other, and both live, with virtax's control on a third | one of the two machines goes on after 0.9 to 1.7 s, and never both. With the control on one of the two, both would answer, and Samewire warns of it |
 
-These are [test/standby.sh](test/standby.sh), [test/kills.sh](test/kills.sh), [test/databases.sh](test/databases.sh), [test/tls.sh](test/tls.sh), [test/upkeep.sh](test/upkeep.sh) and [test/split.sh](test/split.sh), and [results](results) has what they said. The frozen server was done by hand, as it takes a server to freeze.
+These are [test/standby.sh](test/standby.sh), [test/kills.sh](test/kills.sh), [test/databases.sh](test/databases.sh), [test/tls.sh](test/tls.sh), [test/upkeep.sh](test/upkeep.sh), [test/midway.sh](test/midway.sh) and [test/split.sh](test/split.sh), and [results](results) has what they said. The frozen server was done by hand, as it takes a server to freeze.
 
 What a standby costs in speed, measured by [test/speed.sh](test/speed.sh) on servers of 4 processors, the median of three turns:
 

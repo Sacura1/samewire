@@ -1,12 +1,12 @@
 
 Fork a network whose machines talk to each other
-captured 3 machines at one instant, held still for 260ms
-  3 machines in 1.85 s, the original held still for 260 ms
+captured 3 machines at one instant, held still for 197ms
+  3 machines in 1.42 s, the original held still for 197 ms
   ok    every machine is in it
-  ok    app: its connection goes on (37 said)
-  ok    fapp: its connection goes on (34 said)
-  ok    idle: its connection goes on (54 said)
-  ok    fidle: its connection goes on (46 said)
+  ok    app: its connection goes on (31 said)
+  ok    fapp: its connection goes on (33 said)
+  ok    idle: its connection goes on (48 said)
+  ok    fidle: its connection goes on (49 said)
   ok    the connection was never made again: the server counted every message
 
 A fork that is killed half way
