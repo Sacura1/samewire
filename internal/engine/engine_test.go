@@ -1058,6 +1058,53 @@ func standbyIsBehind(t *testing.T, then string) {
 	}
 }
 
+// A standby that has lost something as the connection was opened may send less at
+// once. It is not behind while the client has not got even that.
+func TestStandbyWaitsForTheClient(t *testing.T) {
+	w, c, p, s := setup(t, 2, 0, 0, 1)
+	go serve(p.listen(t, ":80"), nil)
+	go serve(s.listen(t, ":80"), nil)
+	w.must(in(s.space, func() error {
+		routes, err := netlink.RouteList(nil, netlink.FAMILY_V4)
+		for _, each := range routes {
+			if each.Gw != nil {
+				each.InitCwnd = 1
+				err = errors.Join(err, netlink.RouteReplace(&each))
+			}
+		}
+		return err
+	}))
+	deaf, err := ebpf.NewProgram(&ebpf.ProgramSpec{Type: ebpf.SchedCLS, License: "GPL", Instructions: asm.Instructions{
+		asm.Mov.Imm(asm.R0, 2), // TCX_DROP
+		asm.Return(),
+	}})
+	w.must(err)
+	defer deaf.Close()
+	connection, err := c.dial(theVIP+":80", 5*time.Second)
+	w.must(err)
+	defer connection.Close()
+	is := newTalker(connection)
+	is.patience = 20 * time.Second
+	time.Sleep(100 * time.Millisecond)
+	var at link.Link
+	w.must(in(c.space, func() error {
+		device, err := netlink.LinkByName("eth0")
+		if err != nil {
+			return err
+		}
+		at, err = link.AttachTCX(link.TCXOptions{Interface: device.Attrs().Index, Program: deaf, Attach: ebpf.AttachTCXIngress})
+		return err
+	}))
+	time.AfterFunc(4*time.Second, func() { _ = at.Close() })
+	w.must(is.ask(100, 9000))
+	time.Sleep(300 * time.Millisecond)
+	if apart, _ := w.flowsApart(s.on); apart != 0 {
+		t.Errorf("%d without a standby", apart)
+	}
+	w.die(p)
+	w.must(is.ask(100, 9000))
+}
+
 func TestLoss(t *testing.T) {
 	w, c, p, s := setup(t, 2, 0, 0, 1)
 	go serve(p.listen(t, ":80"), nil)

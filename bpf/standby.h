@@ -1640,7 +1640,12 @@ __noinline int decide(void) {
         } else if (!alone && other->is & SIDE_KNOWN && SEQ_AFTER(me->sent, other->sent)) {
             if (!flow->behind)
                 flow->behind = clock;
-            else if (clock - flow->behind > CLOSE_AGREES) {
+            else if (clock - flow->behind > CLOSE_AGREES &&
+                     (!(flow->is & FLOW_GOT) || SEQ_AFTER(other->sent, flow->client_got))) {
+                /* It may not say more before the client has what it has said, and
+                 * that was lost on the active one's way too. */
+                flow->behind = clock;
+            } else if (clock - flow->behind > CLOSE_AGREES) {
                 what |= NOW_APART;
                 flow->is |= FLOW_APART;
                 flow->whose = active;
