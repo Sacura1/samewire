@@ -4,6 +4,9 @@
 // compares all of their memory and disks afterwards, byte for byte.
 //
 //	twins [-times N] [-compare] MACHINE COPY
+//
+// With -late it only looks that a copy which was told to go on is not held still
+// by an order from before that, which comes later. The copy is none any more then.
 package main
 
 import (
@@ -19,6 +22,9 @@ import (
 	"slices"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"github.com/Sacura1/samewire/internal/twin"
 )
 
@@ -31,6 +37,7 @@ func main() {
 	compare := flag.Bool("compare", false, "pause both on it at the last and compare all they have")
 	size := flag.Uint64("memory", 512<<20, "the machine's memory, for -compare")
 	disk := flag.Uint64("disk", 1<<30, "how much of the boot disk to compare")
+	late := flag.Bool("late", false, "look that a copy that goes on refuses to be held still")
 	only := flag.Bool("mark", false, "only mark MACHINE, which is paused right after its point was taken, and print the mark")
 	since := flag.Uint64("since", 0, "the mark that -mark printed")
 	flag.Parse()
@@ -56,6 +63,21 @@ func main() {
 	at, err := copied.Mark(ctx, &twin.MarkRequest{SinceMade: true})
 	if err != nil {
 		log.Fatal("marking the copy: ", twin.Plain(err))
+	}
+	if *late {
+		// One whose caller gives up at once, and the word to go on right behind it.
+		short, stop := context.WithTimeout(ctx, 3*time.Millisecond)
+		_, halts := copied.Halt(short, &twin.HaltRequest{Mark: at.Mark})
+		stop()
+		if _, err := copied.GoOn(ctx, &twin.GoOnRequest{}); err != nil {
+			log.Fatal("having the copy go on: ", err)
+		}
+		again, err := copied.Halt(ctx, &twin.HaltRequest{Mark: at.Mark})
+		if status.Code(err) != codes.FailedPrecondition {
+			log.Fatalf("it was held still after it had been told to go on: %v %v", again, err)
+		}
+		fmt.Printf("the first order: %v; the late one was refused: %v\n", halts, err)
+		return
 	}
 	marks := [2]uint64{*since, at.Mark}
 	for i := range *times {
