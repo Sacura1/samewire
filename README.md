@@ -123,7 +123,7 @@ sudo virtax/install.sh virtax/built   # --undo takes it out again
 | `samewire watch` | follows addresses as they are claimed, moved, released and refused |
 | `samewire vip add NETWORK ADDRESS...` | lets addresses or blocks move between the network's machines |
 | `samewire standby NETWORK ADDRESS` | keeps a running copy of the machine that holds the address ready to take over |
-| `samewire standby list [NETWORK]`, `standby remove NETWORK ADDRESS` | shows the standbys and how many connections each has; removes one |
+| `samewire standby list [NETWORK]`, `standby remove NETWORK ADDRESS` | shows the standbys, how many connections each has, and on how many it differs or is behind; removes one |
 | `samewire limit NETWORK PACKETS` | how many packets a second each machine may send to everyone (1000 unless changed) |
 | `samewire off NETWORK`, `on NETWORK` | leaves a network as virtax has it, and back |
 | `samewire fork NETWORK [--name NAME] [--sealed]` | copies the running network; a sealed copy reaches nothing outside |
@@ -188,6 +188,7 @@ export VIRTAX_API=... VIRTAX_API_KEY=...
 ./test/speed.sh                # how fast a service is with a standby and without
 ./test/workers.sh              # broadcast, addresses and forks between two workers, and a live move
 ./test/upkeep.sh               # standbys between two workers: daemons killed, machines moved
+./test/midway.sh               # deaths and cuts in the middle of an update of a standby
 ./test/split.sh                # two workers cut off from each other
 ```
 

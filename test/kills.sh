@@ -51,7 +51,7 @@ until_ok 90 is_ready || no "no standby is ready" "$(now)"
 ask later ${LATER:-4} $lasts 1000 1000 &
 for each in 20 45; do in_machine c1 sh -c "nohup python3 -c '$(cat "$here/client.py")' $vip quiet$each $each >/dev/null 2>&1 &"; done
 sleep 2
-[ -z "${CRASH:-}" ] || $S watch --json > "$state/watch" 2>/dev/null &
+[ -z "${CRASH:-}" ] || { $S watch --json > "$state/watch" 2>/dev/null & watching=$!; }
 has_seen() { grep "\"network\":\"$run-a\"" "$state/watch" | grep -c "\"kind\":\"$1\""; }
 
 section "$kills kills, with virtax $(vx version | cut -d' ' -f2 | tr -d ,) and $(sudo samewire doctor | grep -o 'version .*')"
@@ -101,6 +101,7 @@ for i in $(seq "$kills"); do
 done
 
 section "The connections, all open since before the first kill"
+[ -z "${CRASH:-}" ] || sudo kill "$watching"
 in_machine c1 touch /stop; wait
 for each in small later upload download; do grep -q "^[1-9][0-9]* answers, 0 broken" "$state/$each" && ok "$each: $(head -n 1 "$state/$each")" || no "$each" "$(cat "$state/$each")"; done
 in_machine c1 grep -q ENDED /talk && no "the talk ended" "$(in_machine c1 tail -n 2 /talk)" || ok "one that says a number ten times a second: $(in_machine c1 tail -n 1 /talk | tr -d '\r')"
