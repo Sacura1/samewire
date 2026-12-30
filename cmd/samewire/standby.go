@@ -35,6 +35,9 @@ func sayStandby(is daemon.StandbyStatus) string {
 		if is.Differing != nil && *is.Differing > 0 {
 			said += fmt.Sprintf(" (and not %d, on which the two differ)", *is.Differing)
 		}
+		if is.Behind != nil && *is.Behind > 0 {
+			said += fmt.Sprintf(" (nor %d, on which it is behind)", *is.Behind)
+		}
 		if is.Both {
 			said += "; if the two servers lose each other, both machines answer"
 		}

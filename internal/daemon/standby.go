@@ -29,6 +29,7 @@ import (
 // end known: whether the standby took over or was lost, the label names one
 // machine again, and another standby is made of that.
 const (
+	behindAfter    = 100 * time.Millisecond // a standby is this much later at the most when all is well
 	standbyGone    = 400 * time.Millisecond // how long virtax must not know a machine of a pair
 	standbyMaking  = 5 * time.Minute        // more than this, and its maker has gone
 	standbyHolds   = 5 * time.Second        // for how long clients wait for a copy to run, and twice that after each time it was too short
@@ -348,7 +349,9 @@ func (d *Daemon) putPair(key engine.MovingKey, label policy.Standby, is *standby
 		is.live = now
 		d.forgetNumbers(next.Machine[1], next.Made)
 		if have.Before != 0 {
-			d.forgetSaid(next.Machine[1])
+			was := label
+			was.Before = have.Before
+			d.numberAs(key, was, true)
 		}
 		active := virtax.Address(next.Machine[0])
 		if _, moving := d.moved[active]; !moving && d.state.Nets[active].Kind == virtax.There {
@@ -583,6 +586,13 @@ func hasEnded(flow engine.Flow) bool {
 		return true // the other one's end is not waited for, and may never come
 	}
 	return flow.Is&engine.FlowOver != 0 || (flow.Side[0].Is&engine.SideEnds != 0 && flow.Side[1].Is&engine.SideEnds != 0)
+}
+
+// isBehind reports whether the standby has said nothing for a while on a
+// connection on which the active machine has. Whether the two say the same is not
+// known until it does.
+func isBehind(flow engine.Flow, clock uint64) bool {
+	return flow.Behind != 0 && clock > flow.Behind && time.Duration(clock-flow.Behind) > behindAfter
 }
 
 // forgetSaid drops what a machine has said last: it goes on as another one.
@@ -1214,6 +1224,7 @@ type StandbyStatus struct {
 	// Connections are known on the standby's worker alone.
 	Connections *int `json:"connections,omitempty"`
 	Differing   *int `json:"differing,omitempty"`
+	Behind      *int `json:"behind,omitempty"` // it has yet to say what the active one has said, and may say something else
 }
 
 // bothMayAnswer reports whether the two of a pair are on different workers and
@@ -1259,7 +1270,8 @@ func (d *Daemon) standbyStatus(network policy.Policy) []StandbyStatus {
 			is.State, is.Why = "waiting", state.asking
 		}
 		if virtax.AddressOf(label.Worker) == d.state.Config.Underlay {
-			open, differing := 0, 0
+			open, differing, behind := 0, 0, 0
+			clock := monotonic()
 			var of engine.FlowKey
 			var flow engine.Flow
 			for entries := d.engine.Flows.Iterate(); entries.Next(&of, &flow); {
@@ -1268,11 +1280,13 @@ func (d *Daemon) standbyStatus(network policy.Policy) []StandbyStatus {
 				}
 				if flow.Is&engine.FlowApart != 0 {
 					differing++
+				} else if isBehind(flow, clock) {
+					behind++
 				} else if flow.Side[0].Is&flow.Side[1].Is&engine.SideKnown != 0 {
 					open++
 				}
 			}
-			is.Connections, is.Differing = &open, &differing
+			is.Connections, is.Differing, is.Behind = &open, &differing, &behind
 			is.Worker = "this one"
 		}
 		all = append(all, is)

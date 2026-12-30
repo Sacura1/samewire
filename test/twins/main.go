@@ -7,6 +7,7 @@
 //
 // With -late it only looks that a copy which was told to go on is not held still
 // by an order from before that, which comes later. The copy is none any more then.
+// With -pid it prints the process of MACHINE's monitor, for test/kills.sh to kill.
 package main
 
 import (
@@ -18,11 +19,16 @@ import (
 	"io"
 	"log"
 	"maps"
+	"net"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"time"
 
+	"golang.org/x/sys/unix"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 
 	"github.com/Sacura1/samewire/internal/twin"
@@ -39,10 +45,15 @@ func main() {
 	disk := flag.Uint64("disk", 1<<30, "how much of the boot disk to compare")
 	late := flag.Bool("late", false, "look that a copy that goes on refuses to be held still")
 	only := flag.Bool("mark", false, "only mark MACHINE, which is paused right after its point was taken, and print the mark")
+	pid := flag.Bool("pid", false, "print the process id of MACHINE's monitor")
 	since := flag.Uint64("since", 0, "the mark that -mark printed")
 	flag.Parse()
 	ctx, stop := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer stop()
+	if *pid {
+		fmt.Println(processOf(ctx, flag.Arg(0)))
+		return
+	}
 	find := func(id string) *twin.Monitor {
 		is, err := twin.Find(ctx, twin.Sockets, id)
 		if err != nil {
@@ -150,6 +161,40 @@ func main() {
 	for _, name := range slices.Sorted(maps.Keys(differ)) {
 		fmt.Printf("differ in %q: %d, the first at %#x\n", name, len(differ[name]), differ[name][:min(12, len(differ[name]))])
 	}
+}
+
+// processOf gives the process that serves the socket of a machine's monitor.
+func processOf(ctx context.Context, id string) int32 {
+	sockets, _ := filepath.Glob(filepath.Join(twin.Sockets, "*.sock"))
+	for _, socket := range sockets {
+		link, err := grpc.NewClient("unix:"+socket, grpc.WithTransportCredentials(insecure.NewCredentials()))
+		if err != nil {
+			log.Fatal(err)
+		}
+		asking, stop := context.WithTimeout(ctx, time.Second)
+		answer, err := twin.NewVmmClient(link).Holding(asking, &twin.HoldingRequest{})
+		stop()
+		_ = link.Close()
+		if err != nil || answer.GetBusy().GetHolding().GetId() != id {
+			continue
+		}
+		conn, err := net.Dial("unix", socket)
+		if err != nil {
+			log.Fatal(err)
+		}
+		defer conn.Close()
+		raw, err := conn.(*net.UnixConn).SyscallConn()
+		if err != nil {
+			log.Fatal(err)
+		}
+		var peer *unix.Ucred
+		if ctl := raw.Control(func(fd uintptr) { peer, err = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED) }); ctl != nil || err != nil {
+			log.Fatal("whose socket that is: ", ctl, err)
+		}
+		return peer.Pid
+	}
+	log.Fatalf("%s: no monitor here has it", id)
+	return 0
 }
 
 // all sums up every page a machine has, and says which it wrote since the mark.

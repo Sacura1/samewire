@@ -373,7 +373,7 @@ func (d *Daemon) standIn(network policy.Policy, label policy.Standby) error {
 		return errStandbyChanged
 	}
 	if renewed {
-		d.numberAs(key, label)
+		d.numberAs(key, label, false)
 		pair.Before = 0
 	}
 	pair.Mode, pair.Active = engine.PairAlone, 1
@@ -386,7 +386,9 @@ func (d *Daemon) standIn(network policy.Policy, label policy.Standby) error {
 
 // numberAs gives a standby that has become the active machine that one's numbers.
 // Its worker may not have given them any more, and then the connections tell them.
-func (d *Daemon) numberAs(key engine.MovingKey, label policy.Standby) {
+// What it gave may be from after the update: the standby has not sent as much, and
+// it is `copied` until it is heard itself, which it may not be before it takes over.
+func (d *Daemon) numberAs(key engine.MovingKey, label policy.Standby, copied bool) {
 	d.forgetSaid(key32(label.Standby))
 	var of engine.FlowKey
 	var flow engine.Flow
@@ -403,7 +405,13 @@ func (d *Daemon) numberAs(key engine.MovingKey, label policy.Standby) {
 		of.Machine = key32(label.Standby)
 		var has engine.Skew
 		if d.engine.Skews.Lookup(of, &has) == nil && has.Is&engine.SkewCopied != 0 && has.Made == uint32(label.Made) {
+			if has.Is&engine.SkewLost != 0 {
+				continue
+			}
 			skew.Seq, skew.Clock = has.Seq, has.Clock
+		}
+		if copied {
+			skew.Is, skew.Made = skew.Is|engine.SkewCopied, uint32(label.Made)
 		}
 		_ = d.engine.Skews.Put(of, skew)
 	}
@@ -448,8 +456,15 @@ func (d *Daemon) mayGoOn(network policy.Policy, label policy.Standby, standby ne
 			return errLeft
 		}
 		if machine, err := twin.Find(ctx, twin.Sockets, of.ID); err == nil {
+			// One that is being stopped is still there for a moment, and marks nothing any more.
+			_, err = machine.Mark(ctx, &twin.MarkRequest{})
 			machine.Close()
-			break
+			if err == nil {
+				break
+			}
+			if status.Code(err) == codes.FailedPrecondition {
+				return errLeft
+			}
 		}
 		if ctx.Err() != nil {
 			return errLeft

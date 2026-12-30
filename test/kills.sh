@@ -13,7 +13,9 @@
 # one differs, and the kill comes at the time it is opened, or up to half a second
 # later: before, while or just after the standby is updated for it. Then it alone
 # may end. All others go on, those that had a standby before the kill to the last,
-# and none has a wrong answer.
+# and none has a wrong answer. CRASH, the program built from test/twins, has the
+# machine die in no time: its monitor is killed up to 60 ms after the update is
+# over, or up to 0.7 seconds after the two differ. One server only.
 . "$(dirname "$0")/lib.sh"
 trap finish EXIT
 S="sudo samewire"
@@ -41,13 +43,16 @@ clock() { in_machine c1 python3 -c 'import time; print(time.time())' | tr -d '\r
 holder() { vx machine list --json | jq -r --arg at "$1" --arg run "$run-" '.machines[] | select((.name | startswith($run)) and any(.shape.devices[]; .address == $at)) | .id'; }
 # How many connections differ just now, and so have no standby until the next is
 # there. Only the worker that keeps the pair says it: while one is made, nobody.
-apart() { { $S standby list "$(net a)" --json; [ -z "${THERE_SSH:-}" ] || ssh -n "$THERE_SSH" sudo samewire standby list "$(net a)" --json; } | jq -rs 'map(.[0].differing | values) | max'; }
+# On those that it is behind on it may yet turn out to differ.
+apart() { { $S standby list "$(net a)" --json; [ -z "${THERE_SSH:-}" ] || ssh -n "$THERE_SSH" sudo samewire standby list "$(net a)" --json; } | jq -rs 'map(.[0] | select(.differing) | .differing + .behind) | max'; }
 is_covered() { [ "$(apart)" = 0 ] && is_ready; }
 $S standby "$(net a)" $vip # where that takes too long it says so, and is tried again
 until_ok 90 is_ready || no "no standby is ready" "$(now)"
 ask later ${LATER:-4} $lasts 1000 1000 &
 for each in 20 45; do in_machine c1 sh -c "nohup python3 -c '$(cat "$here/client.py")' $vip quiet$each $each >/dev/null 2>&1 &"; done
 sleep 2
+[ -z "${CRASH:-}" ] || $S watch --json > "$state/watch" 2>/dev/null &
+has_seen() { grep "\"network\":\"$run-a\"" "$state/watch" | grep -c "\"kind\":\"$1\""; }
 
 section "$kills kills, with virtax $(vx version | cut -d' ' -f2 | tr -d ,) and $(sudo samewire doctor | grep -o 'version .*')"
 for i in $(seq "$kills"); do
@@ -56,8 +61,17 @@ for i in $(seq "$kills"); do
   if [ -n "${MIDWAY:-}" ]; then
     until_ok 90 is_covered || { no "kill $i: not every connection has a standby" "$(now)"; break; }
     [ "$i" = 1 ] || ! in_machine c1 grep -q 'goes on$' "/tls.$((i - 1))" || echo "$((i - 1))" >> "$state/kept"
-    in_machine c1 sh -c "echo 5444 > /ask.$i"
-    sleep "0.$(printf %03d $((RANDOM % 500)))"
+    if [ -n "${CRASH:-}" ]; then
+      pid=$(sudo "$CRASH" -pid "$(holder "$active")"); what=differs; soon=$((RANDOM % 700))
+      [ $((i % 2)) = 1 ] || { what="standby updated"; soon=$((RANDOM % 60)); }
+      seen=$(has_seen "$what")
+      in_machine c1 sh -c "echo 5444 > /ask.$i"
+      for _ in $(seq 2000); do [ "$(has_seen "$what")" -gt "$seen" ] && break; sleep 0.002; done
+      sleep "0.$(printf %03d $soon)"; sudo kill -9 "$pid"
+    else
+      in_machine c1 sh -c "echo 5444 > /ask.$i"
+      sleep "0.$(printf %03d $((RANDOM % 500)))"
+    fi
   elif [ -n "${TLS:-}" ]; then
     in_machine c1 sh -c "echo $((5443 + (i + 1) % 2)) > /ask.$i"; began=$(date +%s%N)
     # A server draws random numbers up to the end of the handshake, so the two may differ twice.
@@ -102,7 +116,7 @@ if [ -n "${MIDWAY:-}" ]; then
     ok "of $kills TLS connections opened as a machine was killed $(grep -c 'goes on$' "$state/tls") go on, and the others ended, without a wrong answer" ||
     no "a TLS connection had a wrong answer, or none" "$(grep -v 'goes on$' "$state/tls")"
 elif [ -n "${TLS:-}" ]; then
-  in_machine c1 sh -c 'cat /tls.[0-9]*' | tr -d '\r' > "$state/tls"
+  in_machine c1 sh -c 'for i in $(seq '$kills'); do cat /tls.$i; done' | tr -d '\r' > "$state/tls"
   [ "$(grep -c 'goes on$' "$state/tls")" = "$kills" ] && ok "$kills TLS connections opened between the kills: all go on, $(awk '{ all += $1 } END { print all }' "$state/tls") answers right" ||
     no "$(grep -c 'goes on$' "$state/tls") of $kills TLS connections go on" "$(grep -v 'goes on$' "$state/tls")"
 fi

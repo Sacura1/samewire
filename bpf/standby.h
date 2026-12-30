@@ -1607,6 +1607,13 @@ __noinline int decide(void) {
         }
         if (!known && mine != active)
             flow->told = is->seq;
+        /* First heard while the standby is made the same again: that has not sent
+         * more than this, and may have to take over before it says anything. */
+        if (!known && mine == active && mode == PAIR_READY && pair->before && !(flow->is & (FLOW_NUMBERED | FLOW_OPENED))) {
+            flow->is |= FLOW_NUMBERED;
+            other->start = me->start;
+            other->sent = is->seq;
+        }
         if (!known || SEQ_AFTER(is->ack, me->got)) {
             me->got = is->ack;
             me->tries = 0;

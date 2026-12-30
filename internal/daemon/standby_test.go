@@ -107,6 +107,18 @@ func TestWhatIsOver(t *testing.T) {
 	}
 }
 
+func TestIsBehind(t *testing.T) {
+	clock := uint64(time.Hour)
+	for _, is := range []struct {
+		since uint64
+		want  bool
+	}{{0, false}, {clock, false}, {clock + 1, false}, {clock - uint64(20*time.Millisecond), false}, {clock - uint64(time.Second), true}} {
+		if got := isBehind(engine.Flow{Behind: is.since}, clock); got != is.want {
+			t.Errorf("behind since %d at %d: %v", is.since, clock, got)
+		}
+	}
+}
+
 func TestBothMayAnswer(t *testing.T) {
 	at := netip.MustParseAddr
 	here, there, third := at("10.9.0.1"), at("10.9.0.2"), at("10.9.0.3")

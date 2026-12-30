@@ -284,6 +284,14 @@ func (d *Daemon) serveMetrics(w http.ResponseWriter, _ *http.Request) {
 			}
 		}
 	}
+	fmt.Fprintf(w, "# HELP samewire_standby_behind Connections on which the standby has yet to say what the active machine has said.\n# TYPE samewire_standby_behind gauge\n")
+	for _, network := range is.Networks {
+		for _, standby := range network.Standbys {
+			if standby.Behind != nil {
+				fmt.Fprintf(w, "samewire_standby_behind{network=%q,name=%q,address=%q} %d\n", network.ID, network.Name, standby.Address, *standby.Behind)
+			}
+		}
+	}
 	for _, counter := range engine.CounterNames {
 		fmt.Fprintf(w, "# TYPE samewire_%s_total counter\n", counter)
 		for _, network := range is.Networks {
