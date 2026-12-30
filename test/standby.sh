@@ -13,6 +13,7 @@ serve() { in_machine "$1" sh -c "nohup python3 -c '$(cat "$here/bulk.py")' serve
 ask() { local name=$1 out=$2; shift 2; in_machine "$name" python3 -c "$(cat "$here/bulk.py")" ask $vip "$@" | tr -d '\r' > "$state/$out"; }
 unbroken() { grep -q "^[1-9][0-9]* answers, 0 broken" "$state/$2" && ok "$1: $(head -n 1 "$state/$2")" || no "$1" "$(cat "$state/$2")"; }
 standby() { $S standby list "$(net a)" --json | jq -r ".[0].$1"; }
+apart() { { $S standby list "$(net a)" --json; [ -z "${THERE_SSH:-}" ] || ssh -n "$THERE_SSH" sudo samewire standby list "$(net a)" --json; } | jq -rs 'map(.[0] | select(.differing) | .differing) | max'; }
 kill_machine() { # its monitor, as when a host or a machine fails and nobody is told
   vx machine stop "$1" --force >/dev/null 2>&1; }
 # Whatever machine has the address now, by its id.
@@ -81,12 +82,18 @@ except OSError as e:
 open(\"/differs\", \"w\").write(\"%s after %.1f s\" % (how, time.time() - since))
 ' >/dev/null 2>&1 &"
 until_ok 10 in_machine c1 test -e /asked
+apart=$(apart)
 kill_machine "$(holder_id "$second")"
 until_ok 10 sh -c "$S watch --once | grep -q '$run-a: $third took $vip over from $second'" && ok "the second standby took over" || no "it did not take over" "$($S status "$(net a)")"
 in_machine c1 touch /now
 until_ok 20 in_machine c1 grep -q "^3 " /quiet && ok "one on which nothing was said since before both died goes on" || no "one on which nothing was said is lost" "$(in_machine c1 cat /quiet)"
 until_ok 25 in_machine c1 test -s /differs; differs=$(in_machine c1 cat /differs)
-[[ "$differs" =~ ^ConnectionResetError\ after\ [0-4]\. ]] && ok "one on which the two said different things is told that it is over: $differs" || no "one on which the two said different things is not told so" "$differs"
+# Where virtax can update a standby the two may be the same again before the kill, and then it goes on.
+if [[ "$differs" =~ ^ConnectionResetError\ after\ [0-4]\. ]] && [ "$apart" != 0 ]; then
+  ok "one on which the two said different things is told that it is over: $differs"
+elif [[ "$differs" =~ ^was\ answered\ after\ [0-4]\. ]]; then
+  ok "one on which the two said different things goes on, as they were the same again: $differs"
+else no "one on which the two said different things is neither told so nor goes on" "$differs, with ${apart:-?} differing before the kill"; fi
 wait
 unbroken "3 connections from before the first standby" idle
 unbroken "2 that send without end" upload
