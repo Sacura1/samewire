@@ -1105,8 +1105,58 @@ func TestStandbyWaitsForTheClient(t *testing.T) {
 	w.must(is.ask(100, 9000))
 }
 
-func TestLoss(t *testing.T) {
-	w, c, p, s := setup(t, 2, 0, 0, 1)
+// What the client confirms is lost on its way to the active machine, which then
+// says again what the client has. It is to be told so, wherever the client is.
+func TestConfirmationsAreLost(t *testing.T) {
+	for client, name := range []string{"beside the active one", "beside the standby"} {
+		t.Run(name, func(t *testing.T) {
+			w, c, p, s := setup(t, 2, client, 0, 1)
+			go serve(p.listen(t, ":80"), nil)
+			go serve(s.listen(t, ":80"), nil)
+			deaf, err := ebpf.NewProgram(&ebpf.ProgramSpec{Type: ebpf.SchedCLS, License: "GPL", Instructions: asm.Instructions{
+				asm.LoadMem(asm.R2, asm.R1, 0, asm.Word), // its length
+				asm.Mov.Imm(asm.R0, 2),                   // TCX_DROP
+				asm.JLT.Imm(asm.R2, 100, "small"),
+				asm.Mov.Imm(asm.R0, -1), // TCX_NEXT
+				asm.Return().WithSymbol("small"),
+			}})
+			w.must(err)
+			defer deaf.Close()
+			connection, err := c.dial(theVIP+":80", 5*time.Second)
+			w.must(err)
+			defer connection.Close()
+			is := newTalker(connection)
+			is.patience = 30 * time.Second
+			time.Sleep(100 * time.Millisecond)
+			var at link.Link
+			w.must(in(p.space, func() error {
+				device, err := netlink.LinkByName("eth0")
+				if err != nil {
+					return err
+				}
+				at, err = link.AttachTCX(link.TCXOptions{Interface: device.Attrs().Index, Program: deaf, Attach: ebpf.AttachTCXIngress})
+				return err
+			}))
+			time.AfterFunc(300*time.Millisecond, func() { _ = at.Close() })
+			w.must(is.ask(300, 200000))
+			if is.slowest > 3*time.Second {
+				t.Errorf("it took %v", is.slowest)
+			}
+			w.expect(s.on, 0, PairLive)
+			if apart, _ := w.flowsApart(s.on); apart != 0 {
+				t.Errorf("%d without a standby", apart)
+			}
+			t.Logf("longest wait %v", is.slowest)
+		})
+	}
+}
+
+func TestLoss(t *testing.T) { withLoss(t, 0) }
+
+func TestLossBesideTheStandby(t *testing.T) { withLoss(t, 1) }
+
+func withLoss(t *testing.T, client int) {
+	w, c, p, s := setup(t, 2, client, 0, 1)
 	go serve(p.listen(t, ":80"), nil)
 	go serve(s.listen(t, ":80"), nil)
 	loser, err := ebpf.NewProgram(&ebpf.ProgramSpec{Type: ebpf.SchedCLS, License: "GPL", Instructions: asm.Instructions{

@@ -1863,7 +1863,8 @@ static __noinline int say_pair(struct __sk_buff *skb) {
         self->flags = TCP_ACK;
         self->stamps = !!is->stamps_at;
         self->echo = is->stamp - (skew ? skew->clock : 0);
-        if (!make_bare(skb, 1))
+        /* What a client here got is no longer from the machine: elsewhere it would be refused. */
+        if (!make_bare(skb, 1) && !from_machine(skb, room->saying.machine))
             send_clone(skb, room->saying.network, room->saying.machine, active ? MARK_GIVEN : 0);
     }
     return TC_ACT_SHOT;
