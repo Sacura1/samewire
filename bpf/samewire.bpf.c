@@ -689,10 +689,10 @@ int at_tap(struct __sk_buff *skb) {
         count(network, COUNT_MOVING, 1);
         if (pair->keeper == is->underlay)
             return by_pair(skb, network, from, own, 0);
-        return to_keeper(skb, pair, is->underlay, MARK_ACTIVE, for_the_client(skb, network, own));
+        return to_keeper(skb, pair, is->underlay, MARK_ACTIVE, for_the_client(skb, network, own, 0));
     }
     if (from != own)
-        for_the_client(skb, network, own);
+        for_the_client(skb, network, own, 1);
     pair = pair_of(network, to);
     if (pair && pair_stands(pair, is->underlay)) {
         count(network, COUNT_MOVING, 1);

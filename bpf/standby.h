@@ -1741,6 +1741,9 @@ __noinline int decide(void) {
         bare->seq = what & SAY_END ? is->end - 1 : flow->given;
         if (!(what & SAY_END) && !(flow->is & FLOW_GIVEN))
             bare->seq = other->sent;
+        /* From a place that the client is past it would not look at what has arrived. */
+        if (!(what & SAY_END) && flow->is & FLOW_GOT && SEQ_AFTER(flow->client_got, bare->seq))
+            bare->seq = flow->client_got;
         bare->ack = confirm;
         bare->stamp = shown;
         bare->window = window;
@@ -1921,15 +1924,42 @@ static __always_inline int has_skew(struct __sk_buff *skb, __u64 network, __u32 
     return 1;
 }
 
-static __noinline int for_the_client(struct __sk_buff *skb, __u64 network, __u32 machine) {
+/* The client has all of these bytes and does not look at what else is in the
+ * packet: what has arrived it is told by one more, which this one becomes. The
+ * bytes go to it all the same, as its answer to them is news to the machine. */
+static __noinline int tell_arrived(struct __sk_buff *skb, __u64 network) {
+    struct room *room = the_room();
+    if (!room)
+        return 0;
+    struct segment *is = &room->segment;
+    struct skew *skew = bpf_map_lookup_elem(&skews, &room->speaker);
+    if (!skew || !(skew->is & SKEW_GOT) || !is->length || SEQ_AFTER(is->end, skew->got) ||
+        (is->flags & (TCP_ACK | TCP_SYN | TCP_FIN | TCP_RST)) != TCP_ACK)
+        return 0;
+    __u32 client = is->key.client, at = holder_of(network, client);
+    if (pair_of(network, client))
+        return 0;
+    room->bare = (struct bare){
+        .from = is->key.address, .to = client, .from_port = is->key.port, .to_port = is->key.client_port,
+        .seq = skew->got, .ack = is->ack, .stamp = is->stamp, .echo = is->echo,
+        .window = is->window, .flags = TCP_ACK, .stamps = !!is->stamps_at,
+    };
+    if (!send_clone(skb, network, at ? at : client, 0))
+        make_bare(skb, 0);
+    return 0;
+}
+
+static __noinline int for_the_client(struct __sk_buff *skb, __u64 network, __u32 machine, int alone) {
     __u32 seq = 0;
     if (has_skew(skb, network, machine, 1, &seq) && as_the_clients(skb, machine) > 0) {
         struct room *room = the_room();
         if (room && owes_other(skb, machine)) {
             struct skew *skew = bpf_map_lookup_elem(&skews, &room->own);
             break_it(room, skew && skew->is & SKEW_GOT ? skew->got : room->segment.seq);
+            alone = 0;
         }
-        put_wanted(skb);
+        if (!put_wanted(skb) && alone)
+            tell_arrived(skb, network);
     }
     return seq;
 }

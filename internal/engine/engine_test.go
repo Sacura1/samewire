@@ -978,8 +978,20 @@ func (is *box) sockets(t *testing.T) (states []string) {
 }
 
 // The active one has heard, and answered, what the standby has not, and dies.
-func TestStandbyIsBehind(t *testing.T) {
-	w, c, p, s := setup(t, 2, 0, 0, 1)
+func TestStandbyIsBehind(t *testing.T) { standbyIsBehind(t, "") }
+
+// The same when nothing is left of the pair as the standby hears again.
+func TestLeftoverIsBehind(t *testing.T) { standbyIsBehind(t, "leftover") }
+
+// And when it is the active one of the next pair by then.
+func TestNextActiveIsBehind(t *testing.T) { standbyIsBehind(t, "next") }
+
+func standbyIsBehind(t *testing.T, then string) {
+	workers := 2
+	if then == "next" {
+		workers = 1 // what keeps the pair known to a second one is for the first pair only
+	}
+	w, c, p, s := setup(t, workers, 0, 0, workers-1)
 	go serve(p.listen(t, ":80"), nil)
 	go serve(s.listen(t, ":80"), nil)
 	deaf, err := ebpf.NewProgram(&ebpf.ProgramSpec{Type: ebpf.SchedCLS, License: "GPL", Instructions: asm.Instructions{
@@ -1009,14 +1021,40 @@ func TestStandbyIsBehind(t *testing.T) {
 	}
 	w.expect(s.on, 0, PairLive)
 	w.die(p)
+	for _, each := range w.workers {
+		switch then {
+		case "leftover":
+			w.must(each.engine.Holders.Put(pairKey, Holder{Machine: uint32(s.address), Since: monotonic(), Seen: monotonic()}))
+			w.must(each.engine.Pairs.Delete(pairKey))
+		case "next":
+			is := w.pairNow(each)
+			is.Machine = [2]uint32{uint32(s.address), uint32(p.address)}
+			is.Active, is.Mode, is.Made = 0, PairAlone, is.Made+1
+			w.must(each.engine.Pairs.Put(pairKey, is))
+		}
+	}
+	if then != "" {
+		// By then the client sends again only once in a while: it is to need that once.
+		time.Sleep(1500 * time.Millisecond)
+	}
+	captures := []*capture{c.capture(t), s.capture(t)}
 	w.must(at.Close())
 	for range 10 {
 		for _, is := range all {
-			w.must(is.ask(500, 700))
+			if err := is.ask(500, 700); err != nil {
+				for _, each := range captures {
+					each.tell(t, is.connection.LocalAddr().(*net.TCPAddr).Port, 40)
+				}
+				w.tell(s.on, is.connection.LocalAddr().(*net.TCPAddr).Port)
+				t.Fatal(err)
+			}
 		}
 	}
 	for _, is := range all {
 		t.Logf("longest wait %v", is.slowest)
+		if is.slowest > 3*time.Second {
+			t.Errorf("a wait of %v", is.slowest)
+		}
 	}
 }
 
