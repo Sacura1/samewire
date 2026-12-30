@@ -1,30 +1,30 @@
 
 A standby is made while the machine works
-  ok    10.200.0.9 is ready to take 192.168.90.10 over from 10.200.0.7, after 3.6 s
+  ok    10.200.0.4 is ready to take 192.168.90.10 over from 10.200.0.2, after 1.5 s
   ok    it is told as ready
-          standby for 192.168.90.10  10.200.0.9 on 10.122.229.159
+          standby for 192.168.90.10  10.200.0.4 on 10.122.229.159
   ok    no connection differs
   ok    its programs never saw another hostname
 
 Its machine dies in the middle of it
   ok    the standby took over
   ok    and has a standby itself
-  ok    20 connections made after the standby: 13600 answers, 0 broken, longest wait 1.57, 33 Mbit/s
+  ok    20 connections made after the standby: 25066 answers, 0 broken, longest wait 1.50, 60 Mbit/s
 
 And that one dies too
   ok    while the first connections are at work
   ok    the second standby took over
   ok    one on which nothing was said since before both died goes on
-  ok    one on which the two said different things is told that it is over: ConnectionResetError after 0.0 s
-  ok    3 connections from before the first standby: 8524 answers, 0 broken, longest wait 2.84, 0 Mbit/s
-  ok    2 that send without end: 6076 answers, 0 broken, longest wait 3.45, 130 Mbit/s
-  ok    2 that are sent to without end: 5856 answers, 0 broken, longest wait 2.89, 125 Mbit/s
-  ok    one that was never opened again: 5036 sw4122413-srv 5036 5036
+  ok    one on which the two said different things goes on, as they were the same again: was answered after 0.0 s
+  ok    3 connections from before the first standby: 16786 answers, 0 broken, longest wait 1.49, 0 Mbit/s
+  ok    2 that send without end: 14786 answers, 0 broken, longest wait 1.81, 316 Mbit/s
+  ok    2 that are sent to without end: 34540 answers, 0 broken, longest wait 1.51, 737 Mbit/s
+  ok    one that was never opened again: 27487 sw819474-srv 27487 27487
 
 It is removed
-192.168.90.10 has no standby any more; 10.200.0.10 goes on
+192.168.90.10 has no standby any more; 10.200.0.5 goes on
   ok    removed
   ok    with its machine
-  ok    the address answers: 385 answers, 0 broken, longest wait 0.03, 8 Mbit/s
+  ok    the address answers: 553 answers, 0 broken, longest wait 0.02, 11 Mbit/s
 
 18 passed, 0 failed

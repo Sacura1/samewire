@@ -1,81 +1,642 @@
---- PASS: TestLoss (11.37s)
---- PASS: TestLoss (6.84s)
---- PASS: TestLoss (8.12s)
---- PASS: TestLoss (6.48s)
---- PASS: TestLoss (7.85s)
---- PASS: TestLoss (6.91s)
---- PASS: TestLoss (7.13s)
---- PASS: TestLoss (7.60s)
---- PASS: TestLoss (7.17s)
---- PASS: TestLoss (8.22s)
---- PASS: TestLoss (8.49s)
---- PASS: TestLoss (7.00s)
---- PASS: TestLoss (9.93s)
---- PASS: TestLoss (6.54s)
---- PASS: TestLoss (7.16s)
---- PASS: TestLoss (6.71s)
---- PASS: TestLoss (8.82s)
---- PASS: TestLoss (7.13s)
---- PASS: TestLoss (8.31s)
---- PASS: TestLoss (7.30s)
---- PASS: TestLoss (7.83s)
---- PASS: TestLoss (7.16s)
---- PASS: TestLoss (6.91s)
---- PASS: TestLoss (6.60s)
---- PASS: TestLoss (7.35s)
---- PASS: TestLoss (9.28s)
---- PASS: TestLoss (7.32s)
---- PASS: TestLoss (7.08s)
---- PASS: TestLoss (7.47s)
---- PASS: TestLoss (7.04s)
---- PASS: TestLoss (7.23s)
---- PASS: TestLoss (9.26s)
---- PASS: TestLoss (7.26s)
---- PASS: TestLoss (7.16s)
---- PASS: TestLoss (7.41s)
---- PASS: TestLoss (8.58s)
---- PASS: TestLoss (6.72s)
---- PASS: TestLoss (7.12s)
---- PASS: TestLoss (7.16s)
---- PASS: TestLoss (7.74s)
---- PASS: TestLoss (6.96s)
---- PASS: TestLoss (6.40s)
---- PASS: TestLoss (6.78s)
---- PASS: TestLoss (7.42s)
---- PASS: TestLoss (7.44s)
---- PASS: TestLoss (7.28s)
---- PASS: TestLoss (8.00s)
---- PASS: TestLoss (7.00s)
---- PASS: TestLoss (7.25s)
---- PASS: TestLoss (10.46s)
---- PASS: TestLoss (9.31s)
---- PASS: TestLoss (6.99s)
---- PASS: TestLoss (7.27s)
---- PASS: TestLoss (8.79s)
---- PASS: TestLoss (8.60s)
---- PASS: TestLoss (6.87s)
---- PASS: TestLoss (7.23s)
---- PASS: TestLoss (7.45s)
---- PASS: TestLoss (7.56s)
---- PASS: TestLoss (6.91s)
---- PASS: TestLoss (7.23s)
---- PASS: TestLoss (7.58s)
---- PASS: TestLoss (7.55s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
 --- PASS: TestLoss (7.24s)
---- PASS: TestLoss (7.32s)
---- PASS: TestLoss (9.72s)
---- PASS: TestLoss (8.00s)
---- PASS: TestLoss (8.82s)
---- PASS: TestLoss (7.79s)
---- PASS: TestLoss (7.94s)
---- PASS: TestLoss (8.50s)
---- PASS: TestLoss (7.47s)
---- PASS: TestLoss (8.39s)
---- PASS: TestLoss (8.20s)
---- PASS: TestLoss (7.03s)
---- PASS: TestLoss (6.47s)
---- PASS: TestLoss (7.11s)
---- PASS: TestLoss (6.49s)
---- PASS: TestLoss (8.75s)
+--- PASS: TestLossBesideTheStandby (7.90s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (7.44s)
+--- PASS: TestLoss (8.58s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLoss (8.28s)
+--- PASS: TestLossBesideTheStandby (9.82s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
 --- PASS: TestLoss (6.91s)
-80 of 80 runs passed
+--- PASS: TestLossBesideTheStandby (7.39s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (6.62s)
+--- PASS: TestLoss (6.94s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (7.39s)
+--- PASS: TestLoss (7.96s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (6.27s)
+--- PASS: TestLoss (7.48s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (7.41s)
+--- PASS: TestLoss (8.13s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (7.53s)
+--- PASS: TestLoss (8.39s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (7.15s)
+--- PASS: TestLoss (10.96s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (6.78s)
+--- PASS: TestLoss (7.28s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (7.04s)
+--- PASS: TestLoss (7.21s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLoss (6.93s)
+--- PASS: TestLossBesideTheStandby (7.00s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (7.60s)
+--- PASS: TestLoss (7.90s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (7.58s)
+--- PASS: TestLoss (8.76s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLoss (7.06s)
+--- PASS: TestLossBesideTheStandby (8.95s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLoss (7.54s)
+--- PASS: TestLossBesideTheStandby (8.14s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLoss (6.87s)
+--- PASS: TestLossBesideTheStandby (7.70s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (8.99s)
+--- PASS: TestLoss (10.29s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLoss (7.22s)
+--- PASS: TestLossBesideTheStandby (8.04s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (7.98s)
+--- PASS: TestLoss (10.39s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLoss (7.60s)
+--- PASS: TestLossBesideTheStandby (8.15s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLoss (7.02s)
+--- PASS: TestLossBesideTheStandby (7.03s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (7.56s)
+--- PASS: TestLoss (9.44s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (6.94s)
+--- PASS: TestLoss (7.14s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLossBesideTheStandby
+=== CONT  TestLoss
+--- PASS: TestLoss (7.35s)
+--- PASS: TestLossBesideTheStandby (7.67s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (6.97s)
+--- PASS: TestLoss (7.39s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLoss (7.02s)
+--- PASS: TestLossBesideTheStandby (7.28s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (7.52s)
+--- PASS: TestLoss (8.97s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLoss (6.92s)
+--- PASS: TestLossBesideTheStandby (8.05s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (7.17s)
+--- PASS: TestLoss (7.63s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (7.14s)
+--- PASS: TestLoss (8.30s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (6.69s)
+--- PASS: TestLoss (7.18s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLoss (7.16s)
+--- PASS: TestLossBesideTheStandby (8.90s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLoss (7.41s)
+--- PASS: TestLossBesideTheStandby (8.00s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (6.89s)
+--- PASS: TestLoss (13.17s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (6.98s)
+--- PASS: TestLoss (7.32s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLoss (7.04s)
+--- PASS: TestLossBesideTheStandby (7.26s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (7.22s)
+--- PASS: TestLoss (8.99s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (7.37s)
+--- PASS: TestLoss (7.73s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLoss (7.32s)
+--- PASS: TestLossBesideTheStandby (7.33s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLoss (7.37s)
+--- PASS: TestLossBesideTheStandby (7.52s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (6.68s)
+--- PASS: TestLoss (7.41s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (7.08s)
+--- PASS: TestLoss (9.41s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (6.50s)
+--- PASS: TestLoss (8.58s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (6.47s)
+--- PASS: TestLoss (8.86s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLoss (8.21s)
+--- PASS: TestLossBesideTheStandby (8.45s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (6.96s)
+--- PASS: TestLoss (7.35s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (6.67s)
+--- PASS: TestLoss (7.30s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (6.29s)
+--- PASS: TestLoss (7.02s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLoss (7.74s)
+--- PASS: TestLossBesideTheStandby (9.19s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLoss (7.00s)
+--- PASS: TestLossBesideTheStandby (7.70s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLoss (7.32s)
+--- PASS: TestLossBesideTheStandby (7.57s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (8.68s)
+--- PASS: TestLoss (9.89s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (7.40s)
+--- PASS: TestLoss (7.56s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (7.28s)
+--- PASS: TestLoss (8.29s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLossBesideTheStandby
+=== CONT  TestLoss
+--- PASS: TestLossBesideTheStandby (7.11s)
+--- PASS: TestLoss (8.60s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (7.64s)
+--- PASS: TestLoss (8.24s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLoss (7.22s)
+--- PASS: TestLossBesideTheStandby (7.31s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLoss (7.68s)
+--- PASS: TestLossBesideTheStandby (8.46s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLoss (7.26s)
+--- PASS: TestLossBesideTheStandby (9.15s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLoss (7.66s)
+--- PASS: TestLossBesideTheStandby (9.52s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLoss (10.23s)
+--- PASS: TestLossBesideTheStandby (11.65s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (6.59s)
+--- PASS: TestLoss (7.48s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (7.30s)
+--- PASS: TestLoss (9.54s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (7.45s)
+--- PASS: TestLoss (9.47s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (9.33s)
+--- PASS: TestLoss (9.92s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (8.22s)
+--- PASS: TestLoss (8.97s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (7.02s)
+--- PASS: TestLoss (7.82s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (7.84s)
+--- PASS: TestLoss (8.52s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLoss (6.97s)
+--- PASS: TestLossBesideTheStandby (7.29s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (8.09s)
+--- PASS: TestLoss (10.19s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (7.62s)
+--- PASS: TestLoss (8.66s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (7.89s)
+--- PASS: TestLoss (8.84s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (7.13s)
+--- PASS: TestLoss (8.45s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLoss (7.50s)
+--- PASS: TestLossBesideTheStandby (9.26s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (8.24s)
+--- PASS: TestLoss (8.67s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (7.51s)
+--- PASS: TestLoss (7.70s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLoss
+=== CONT  TestLossBesideTheStandby
+--- PASS: TestLossBesideTheStandby (8.80s)
+--- PASS: TestLoss (9.00s)
+=== RUN   TestLoss
+=== PAUSE TestLoss
+=== RUN   TestLossBesideTheStandby
+=== PAUSE TestLossBesideTheStandby
+=== CONT  TestLossBesideTheStandby
+=== CONT  TestLoss
+--- PASS: TestLossBesideTheStandby (7.32s)
+--- PASS: TestLoss (9.00s)
+PASS
+exit 0

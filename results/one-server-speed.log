@@ -1,31 +1,31 @@
 
 Up and down in Mbit/s over two connections; asks in microseconds, median and 99th percentile
-          without, up: 11432
-          without, down: 12179
-          without, asks: 104 195
+          without, up: 6639
+          without, down: 14635
+          without, asks: 111 200
 copying 10.200.0.2, which holds 192.168.90.80
-          with, up: 7760
-          with, down: 10027
-          with, asks: 121 247
+          with, up: 7824
+          with, down: 9278
+          with, asks: 129 291
   ok    the standby had each of these connections
-          without, up: 8953
-          without, down: 11624
-          without, asks: 110 207
+          without, up: 8796
+          without, down: 12397
+          without, asks: 114 206
 copying 10.200.0.2, which holds 192.168.90.80
-          with, up: 8212
-          with, down: 9405
-          with, asks: 124 297
+          with, up: 8428
+          with, down: 9786
+          with, asks: 128 298
   ok    the standby had each of these connections
-          without, up: 9270
-          without, down: 12591
-          without, asks: 108 195
+          without, up: 14026
+          without, down: 15060
+          without, asks: 111 205
 copying 10.200.0.2, which holds 192.168.90.80
-          with, up: 8681
-          with, down: 9677
-          with, asks: 124 279
+          with, up: 7620
+          with, down: 9855
+          with, asks: 126 290
   ok    the standby had each of these connections
 
-without a standby: up 9270 Mbit/s, down 12179 Mbit/s, 100 bytes there and back in 108 us, 99th percentile 195 us
-with a standby: up 8212 Mbit/s, down 9677 Mbit/s, 100 bytes there and back in 124 us, 99th percentile 279 us
+without a standby: up 8796 Mbit/s, down 14635 Mbit/s, 100 bytes there and back in 111 us, 99th percentile 205 us
+with a standby: up 7824 Mbit/s, down 9786 Mbit/s, 100 bytes there and back in 128 us, 99th percentile 298 us
 
 3 passed, 0 failed

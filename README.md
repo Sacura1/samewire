@@ -29,7 +29,7 @@ We killed the machine that has the address **10,150 times**, 50 times in a row u
 
 ![Every one of the 10,150 kills, coloured by how long the clients waited](results/kills.svg)
 
-With the change to virtax we ran [1,000 more](results/README.md#a-thousand-more-with-the-change-to-virtax), each with a new TLS connection. 750 came once that one had its standby, and nothing broke. The other 250 came on purpose just as it was opened: 102 of those newest connections ended with their machine, and every other one went on.
+With the change to virtax we ran [1,000 more](results/README.md#a-thousand-more-with-the-change-to-virtax), each with a new TLS connection. 750 came once that one had its standby, and nothing broke. The other 250 came on purpose just as it was opened: 83 of those newest connections ended with their machine, and every other one went on.
 
 What the tests do to it, on real virtax, while clients check every byte they get:
 
@@ -39,12 +39,12 @@ What the tests do to it, on real virtax, while clients check every byte they get
 | Its successor is killed too, some 20 seconds later | none broken, longest wait 1.8 s |
 | Whichever machine has the address is killed 50 times in a row, with the same 17 connections open all along, and that 203 times over | none broken in 10,150 kills; median wait 1.0 s on one server and 0.9 s on two, longest 6.6 s and 13.1 s |
 | It is killed in the middle of a PostgreSQL session with a temporary table, 300 Redis `INCR`s and a 48 MB download over TLS | the same session goes on, every `INCR` counted once, the file is intact |
-| A new TLS connection is opened and the machine killed, 8 times, while all those before stay open | none broken; a new one is covered after 0.3 s, or 0.7 s on two servers. If the service gives each copy other keys it takes 1 to 1.5 s, at the most 2.4; on virtax as it comes 12 s, and up to 41 |
-| The active machine's server is cut off while its standby is being updated, 12 times | the standby goes on with the connections, and the machine that was cut off is silent |
+| A new TLS connection is opened and the machine killed, 8 times, while all those before stay open | none broken; a new one is covered after 0.3 s, or 0.7 s on two servers. If the service gives each copy other keys it takes about a second, at the most 2.2; on virtax as it comes 12 s, and up to 41 |
+| The active machine's server is cut off while its standby is being updated, 14 times, two of them just as the update is announced | the standby goes on with the connections, and the machine that was cut off is silent |
 | The server it runs on freezes, and comes back 28 seconds later | 382,951 answers with the freeze on either side, none broken, longest wait 4.0 s |
 | It is moved live to another server and back | none broken, longest wait 0.8 s |
 | Samewire itself is killed or restarted on either server | none broken, longest wait 0.2 s, and the standby stays |
-| The two servers are cut off from each other, and both live, with virtax's control on a third | one of the two machines goes on after 0.9 to 1.7 s, and never both. With the control on one of the two, both would answer, and Samewire warns of it |
+| The two servers are cut off from each other, and both live, with virtax's control on a third | one of the two machines goes on after 0.6 to 1.7 s, and never both. With the control on one of the two, both would answer, and Samewire warns of it |
 
 These are [test/standby.sh](test/standby.sh), [test/kills.sh](test/kills.sh), [test/databases.sh](test/databases.sh), [test/tls.sh](test/tls.sh), [test/upkeep.sh](test/upkeep.sh), [test/midway.sh](test/midway.sh) and [test/split.sh](test/split.sh), and [results](results) has what they said. The frozen server was done by hand, as it takes a server to freeze.
 
@@ -52,10 +52,10 @@ What a standby costs in speed, measured by [test/speed.sh](test/speed.sh) on ser
 
 | | Up | Down | 100 bytes there and back |
 | - | - | - | - |
-| One server, no standby | 9.3 Gbit/s | 12.2 Gbit/s | 108 µs |
-| One server, with a standby | 8.2 Gbit/s | 9.7 Gbit/s | 124 µs |
-| Two servers, no standby | 2.6 Gbit/s | 2.5 Gbit/s | 335 µs |
-| Two servers, with a standby | 2.6 Gbit/s | 2.4 Gbit/s | 356 µs |
+| One server, no standby | 8.8 Gbit/s | 14.6 Gbit/s | 111 µs |
+| One server, with a standby | 7.8 Gbit/s | 9.8 Gbit/s | 128 µs |
+| Two servers, no standby | 2.5 Gbit/s | 2.5 Gbit/s | 361 µs |
+| Two servers, with a standby | 2.6 Gbit/s | 2.4 Gbit/s | 355 µs |
 
 A standby is a second machine that runs everything the first one runs, so read [what it is not for](docs/how-it-works.md#what-a-standby-is-not-for) before you give one to a service that itself calls out to others.
 

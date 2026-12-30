@@ -17,11 +17,11 @@ An address moves from one worker to the other
 
 A machine that holds an address is moved, live, to the other worker
   ok    it runs here now
-  ok    the connection to its address goes on (18, then 55 said)
+  ok    the connection to its address goes on (16, then 55 said)
   ok    it hears broadcasts where it is now
 
 A fork of a network on two workers
-captured 4 machines at one instant, held still for 842ms
+captured 4 machines at one instant, held still for 261ms
   ok    a copy reaches another at its old address
   ok    and at the moving one
   ok    removed

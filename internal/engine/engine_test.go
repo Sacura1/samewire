@@ -1156,6 +1156,85 @@ func TestConfirmationsAreLost(t *testing.T) {
 	}
 }
 
+// Neither machine has got what the client says when the active one dies. Once
+// virtax has told that it is gone the standby answers the next time the client
+// says it. Without that it is known only by what the client says again, thrice at
+// most, and more and more seldom: that takes longer, and nothing is lost by it.
+func TestDiesWhileBothMiss(t *testing.T) {
+	for name, test := range map[string]struct {
+		client int
+		told   bool
+		most   time.Duration
+	}{
+		"told, client beside the active one":   {0, true, 2500 * time.Millisecond},
+		"told, client beside the standby":      {1, true, 2500 * time.Millisecond},
+		"silent, client beside the active one": {0, false, 15 * time.Second},
+		"silent, client beside the standby":    {1, false, 15 * time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, c, p, s := setup(t, 2, test.client, 0, 1)
+			go serve(p.listen(t, ":80"), nil)
+			go serve(s.listen(t, ":80"), nil)
+			deaf, err := ebpf.NewProgram(&ebpf.ProgramSpec{Type: ebpf.SchedCLS, License: "GPL", Instructions: asm.Instructions{
+				asm.LoadMem(asm.R2, asm.R1, 0, asm.Word), // its length
+				asm.Mov.Imm(asm.R0, 2),                   // TCX_DROP
+				asm.JGT.Imm(asm.R2, 1000, "large"),
+				asm.Mov.Imm(asm.R0, -1), // TCX_NEXT
+				asm.Return().WithSymbol("large"),
+			}})
+			w.must(err)
+			defer deaf.Close()
+			connection, err := c.dial(theVIP+":80", 5*time.Second)
+			w.must(err)
+			defer connection.Close()
+			is := newTalker(connection)
+			is.patience = 30 * time.Second
+			w.must(is.ask(20000, 100))
+			time.Sleep(100 * time.Millisecond)
+			captures := []*capture{c.capture(t), p.capture(t), s.capture(t)}
+			var all []link.Link
+			for _, each := range []*box{p, s} {
+				w.must(in(each.space, func() error {
+					device, err := netlink.LinkByName("eth0")
+					if err != nil {
+						return err
+					}
+					at, err := link.AttachTCX(link.TCXOptions{Interface: device.Attrs().Index, Program: deaf, Attach: ebpf.AttachTCXIngress, Anchor: link.Head()})
+					all = append(all, at)
+					return err
+				}))
+			}
+			heard := make(chan time.Time, 1)
+			go func() {
+				time.Sleep(200 * time.Millisecond)
+				w.die(p)
+				time.Sleep(500 * time.Millisecond)
+				if test.told { // as the daemon does
+					now := w.pairNow(s.on)
+					now.Active, now.Mode = 1, PairAlone
+					w.must(s.on.engine.Pairs.Put(pairKey, now))
+				}
+				time.Sleep(700 * time.Millisecond)
+				for _, each := range all {
+					_ = each.Close()
+				}
+				heard <- time.Now()
+			}()
+			w.must(is.ask(20000, 100))
+			if took := time.Since(<-heard); took > test.most {
+				t.Errorf("answered %v after the standby could hear it", took)
+				w.tell(s.on, connection.LocalAddr().(*net.TCPAddr).Port)
+				for _, each := range captures {
+					each.tell(t, connection.LocalAddr().(*net.TCPAddr).Port, 60)
+				}
+			} else {
+				t.Logf("answered %v after the standby could hear it", took)
+			}
+			w.must(is.ask(20000, 20000))
+		})
+	}
+}
+
 func TestLoss(t *testing.T) { withLoss(t, 0) }
 
 func TestLossBesideTheStandby(t *testing.T) { withLoss(t, 1) }
@@ -1202,7 +1281,7 @@ func withLoss(t *testing.T, client int) {
 	died := make(chan struct{})
 	for i := range 8 {
 		is := w.dialAsk(c)
-		is.patience = 20 * time.Second // TCP's own, when what it sends again is lost too
+		is.patience = 60 * time.Second // TCP's own, when what it sends again is lost too: see TestDiesWhileBothMiss
 		group.Go(func() {
 			for round := range 30 {
 				if round == 15 {

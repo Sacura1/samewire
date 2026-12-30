@@ -1,71 +1,71 @@
 copying 10.200.0.2, which holds 192.168.90.60
-10.200.0.6 is ready to take 192.168.90.60 over from 10.200.0.2, after 2.8 s
+10.200.0.6 is ready to take 192.168.90.60 over from 10.200.0.2, after 1.5 s
 
-50 kills, with virtax 0.1.25 and version e1c272b
-  ok    kill 1: 10.200.0.2 died, 10.200.0.6 went on; longest wait 1.61 s
-  ok    kill 2: 10.200.0.6 died, 10.200.0.2 went on; longest wait 1.69 s
-  ok    kill 3: 10.200.0.2 died, 10.200.0.6 went on; longest wait 0.95 s
-  ok    kill 4: 10.200.0.6 died, 10.200.0.8 went on; longest wait 0.92 s
-  ok    kill 5: 10.200.0.8 died, 10.200.0.4 went on; longest wait 0.95 s
-  ok    kill 6: 10.200.0.4 died, 10.200.0.7 went on; longest wait 0.95 s
-  ok    kill 7: 10.200.0.7 died, 10.200.0.4 went on; longest wait 1.01 s
-  ok    kill 8: 10.200.0.4 died, 10.200.0.7 went on; longest wait 1.57 s
-  ok    kill 9: 10.200.0.7 died, 10.200.0.4 went on; longest wait 1.61 s
-  ok    kill 10: 10.200.0.4 died, 10.200.0.7 went on; longest wait 1.68 s
-  ok    kill 11: 10.200.0.7 died, 10.200.0.4 went on; longest wait 0.92 s
-  ok    kill 12: 10.200.0.4 died, 10.200.0.6 went on; longest wait 3.02 s
-  ok    kill 13: 10.200.0.6 died, 10.200.0.4 went on; longest wait 0.92 s
-  ok    kill 14: 10.200.0.4 died, 10.200.0.6 went on; longest wait 0.95 s
-  ok    kill 15: 10.200.0.6 died, 10.200.0.4 went on; longest wait 0.95 s
-  ok    kill 16: 10.200.0.4 died, 10.200.0.6 went on; longest wait 0.91 s
-  ok    kill 17: 10.200.0.6 died, 10.200.0.4 went on; longest wait 1.05 s
-  ok    kill 18: 10.200.0.4 died, 10.200.0.6 went on; longest wait 0.99 s
-  ok    kill 19: 10.200.0.6 died, 10.200.0.4 went on; longest wait 0.93 s
-  ok    kill 20: 10.200.0.4 died, 10.200.0.6 went on; longest wait 1.67 s
-  ok    kill 21: 10.200.0.6 died, 10.200.0.8 went on; longest wait 1.60 s
-  ok    kill 22: 10.200.0.8 died, 10.200.0.6 went on; longest wait 0.93 s
-  ok    kill 23: 10.200.0.6 died, 10.200.0.7 went on; longest wait 0.93 s
-  ok    kill 24: 10.200.0.7 died, 10.200.0.4 went on; longest wait 1.60 s
-  ok    kill 25: 10.200.0.4 died, 10.200.0.6 went on; longest wait 1.63 s
-  ok    kill 26: 10.200.0.6 died, 10.200.0.8 went on; longest wait 1.67 s
-  ok    kill 27: 10.200.0.8 died, 10.200.0.2 went on; longest wait 0.93 s
-  ok    kill 28: 10.200.0.2 died, 10.200.0.7 went on; longest wait 0.94 s
-  ok    kill 29: 10.200.0.7 died, 10.200.0.4 went on; longest wait 0.91 s
-  ok    kill 30: 10.200.0.4 died, 10.200.0.7 went on; longest wait 0.92 s
-  ok    kill 31: 10.200.0.7 died, 10.200.0.4 went on; longest wait 0.94 s
-  ok    kill 32: 10.200.0.4 died, 10.200.0.7 went on; longest wait 1.36 s
-  ok    kill 33: 10.200.0.7 died, 10.200.0.4 went on; longest wait 0.96 s
-  ok    kill 34: 10.200.0.4 died, 10.200.0.7 went on; longest wait 1.74 s
-  ok    kill 35: 10.200.0.7 died, 10.200.0.8 went on; longest wait 1.60 s
-  ok    kill 36: 10.200.0.8 died, 10.200.0.6 went on; longest wait 0.99 s
-  ok    kill 37: 10.200.0.6 died, 10.200.0.7 went on; longest wait 0.96 s
-  ok    kill 38: 10.200.0.7 died, 10.200.0.4 went on; longest wait 0.94 s
-  ok    kill 39: 10.200.0.4 died, 10.200.0.6 went on; longest wait 1.60 s
-  ok    kill 40: 10.200.0.6 died, 10.200.0.4 went on; longest wait 0.99 s
-  ok    kill 41: 10.200.0.4 died, 10.200.0.6 went on; longest wait 0.92 s
-  ok    kill 42: 10.200.0.6 died, 10.200.0.4 went on; longest wait 0.95 s
-  ok    kill 43: 10.200.0.4 died, 10.200.0.2 went on; longest wait 0.93 s
-  ok    kill 44: 10.200.0.2 died, 10.200.0.4 went on; longest wait 1.68 s
-  ok    kill 45: 10.200.0.4 died, 10.200.0.2 went on; longest wait 0.97 s
-  ok    kill 46: 10.200.0.2 died, 10.200.0.4 went on; longest wait 0.94 s
-  ok    kill 47: 10.200.0.4 died, 10.200.0.2 went on; longest wait 0.91 s
-  ok    kill 48: 10.200.0.2 died, 10.200.0.4 went on; longest wait 0.95 s
-  ok    kill 49: 10.200.0.4 died, 10.200.0.2 went on; longest wait 0.93 s
-  ok    kill 50: 10.200.0.2 died, 10.200.0.4 went on; longest wait 1.73 s
+50 kills, with virtax 0.1.25 and version d9b9961
+  ok    kill 1: 10.200.0.2 died, 10.200.0.6 went on; longest wait 0.87 s
+  ok    kill 2: 10.200.0.6 died, 10.200.0.8 went on; longest wait 0.87 s
+  ok    kill 3: 10.200.0.8 died, 10.200.0.5 went on; longest wait 0.88 s
+  ok    kill 4: 10.200.0.5 died, 10.200.0.7 went on; longest wait 0.89 s
+  ok    kill 5: 10.200.0.7 died, 10.200.0.2 went on; longest wait 1.49 s
+  ok    kill 6: 10.200.0.2 died, 10.200.0.6 went on; longest wait 0.86 s
+  ok    kill 7: 10.200.0.6 died, 10.200.0.8 went on; longest wait 1.52 s
+  ok    kill 8: 10.200.0.8 died, 10.200.0.5 went on; longest wait 0.87 s
+  ok    kill 9: 10.200.0.5 died, 10.200.0.7 went on; longest wait 0.87 s
+  ok    kill 10: 10.200.0.7 died, 10.200.0.2 went on; longest wait 0.87 s
+  ok    kill 11: 10.200.0.2 died, 10.200.0.6 went on; longest wait 0.89 s
+  ok    kill 12: 10.200.0.6 died, 10.200.0.7 went on; longest wait 0.87 s
+  ok    kill 13: 10.200.0.7 died, 10.200.0.5 went on; longest wait 1.56 s
+  ok    kill 14: 10.200.0.5 died, 10.200.0.2 went on; longest wait 1.50 s
+  ok    kill 15: 10.200.0.2 died, 10.200.0.8 went on; longest wait 0.88 s
+  ok    kill 16: 10.200.0.8 died, 10.200.0.9 went on; longest wait 1.55 s
+  ok    kill 17: 10.200.0.9 died, 10.200.0.6 went on; longest wait 1.53 s
+  ok    kill 18: 10.200.0.6 died, 10.200.0.8 went on; longest wait 1.56 s
+  ok    kill 19: 10.200.0.8 died, 10.200.0.9 went on; longest wait 1.53 s
+  ok    kill 20: 10.200.0.9 died, 10.200.0.6 went on; longest wait 1.50 s
+  ok    kill 21: 10.200.0.6 died, 10.200.0.5 went on; longest wait 0.87 s
+  ok    kill 22: 10.200.0.5 died, 10.200.0.2 went on; longest wait 0.88 s
+  ok    kill 23: 10.200.0.2 died, 10.200.0.9 went on; longest wait 0.87 s
+  ok    kill 24: 10.200.0.9 died, 10.200.0.7 went on; longest wait 0.91 s
+  ok    kill 25: 10.200.0.7 died, 10.200.0.6 went on; longest wait 0.87 s
+  ok    kill 26: 10.200.0.6 died, 10.200.0.5 went on; longest wait 1.53 s
+  ok    kill 27: 10.200.0.5 died, 10.200.0.2 went on; longest wait 1.51 s
+  ok    kill 28: 10.200.0.2 died, 10.200.0.8 went on; longest wait 0.90 s
+  ok    kill 29: 10.200.0.8 died, 10.200.0.7 went on; longest wait 0.90 s
+  ok    kill 30: 10.200.0.7 died, 10.200.0.2 went on; longest wait 1.54 s
+  ok    kill 31: 10.200.0.2 died, 10.200.0.7 went on; longest wait 0.88 s
+  ok    kill 32: 10.200.0.7 died, 10.200.0.9 went on; longest wait 0.92 s
+  ok    kill 33: 10.200.0.9 died, 10.200.0.2 went on; longest wait 1.56 s
+  ok    kill 34: 10.200.0.2 died, 10.200.0.7 went on; longest wait 0.89 s
+  ok    kill 35: 10.200.0.7 died, 10.200.0.8 went on; longest wait 1.56 s
+  ok    kill 36: 10.200.0.8 died, 10.200.0.6 went on; longest wait 1.51 s
+  ok    kill 37: 10.200.0.6 died, 10.200.0.2 went on; longest wait 0.87 s
+  ok    kill 38: 10.200.0.2 died, 10.200.0.9 went on; longest wait 1.50 s
+  ok    kill 39: 10.200.0.9 died, 10.200.0.6 went on; longest wait 0.87 s
+  ok    kill 40: 10.200.0.6 died, 10.200.0.7 went on; longest wait 0.87 s
+  ok    kill 41: 10.200.0.7 died, 10.200.0.5 went on; longest wait 0.91 s
+  ok    kill 42: 10.200.0.5 died, 10.200.0.2 went on; longest wait 1.53 s
+  ok    kill 43: 10.200.0.2 died, 10.200.0.8 went on; longest wait 0.89 s
+  ok    kill 44: 10.200.0.8 died, 10.200.0.6 went on; longest wait 0.88 s
+  ok    kill 45: 10.200.0.6 died, 10.200.0.7 went on; longest wait 1.54 s
+  ok    kill 46: 10.200.0.7 died, 10.200.0.5 went on; longest wait 1.53 s
+  ok    kill 47: 10.200.0.5 died, 10.200.0.2 went on; longest wait 0.89 s
+  ok    kill 48: 10.200.0.2 died, 10.200.0.8 went on; longest wait 2.02 s
+  ok    kill 49: 10.200.0.8 died, 10.200.0.6 went on; longest wait 0.90 s
+  ok    kill 50: 10.200.0.6 died, 10.200.0.7 went on; longest wait 1.55 s
 
 The connections, all open since before the first kill
-  ok    small: 128598 answers, 0 broken, longest wait 3.65, 1 Mbit/s
-  ok    later: 64851 answers, 0 broken, longest wait 3.65, 1 Mbit/s
-  ok    upload: 21300 answers, 0 broken, longest wait 4.25, 16 Mbit/s
-  ok    download: 22332 answers, 0 broken, longest wait 3.64, 17 Mbit/s
-  ok    one that says a number ten times a second: 3073 k1x1-4121322-srv 3073 3073
-  ok    and each of its 3073 numbers had its own answer
-  ok    50 TLS connections opened between the kills: all go on, 70649 answers right
-  ok    one that says a number every 20 seconds: 567 k1x1-4121322-srv 567 567
-  ok    one that says a number every 45 seconds: 568 k1x1-4121322-srv 568 568
+  ok    small: 185431 answers, 0 broken, longest wait 3.03, 1 Mbit/s
+  ok    later: 92298 answers, 0 broken, longest wait 3.01, 1 Mbit/s
+  ok    upload: 53524 answers, 0 broken, longest wait 3.21, 41 Mbit/s
+  ok    download: 64340 answers, 0 broken, longest wait 3.00, 49 Mbit/s
+  ok    one that says a number ten times a second: 3091 k1x1-602768-srv 3091 3091
+  ok    and each of its 3091 numbers had its own answer
+  ok    50 TLS connections opened between the kills: all go on, 72583 answers right
+  ok    one that says a number every 20 seconds: 2616 k1x1-602768-srv 2616 2616
+  ok    one that says a number every 45 seconds: 2652 k1x1-602768-srv 2652 2652
 
-50 kills: median wait 0.95 s, 95th percentile 1.73 s, longest 3.02 s
-A new TLS connection has a standby within 1.8 s in the median, 95th percentile 3.1 s, longest 3.1 s
-8 times a kill waited until every connection had a standby again
+50 kills: median wait 0.90 s, 95th percentile 1.56 s, longest 2.02 s
+A new TLS connection has a standby within 1.2 s in the median, 95th percentile 3.0 s, longest 3.1 s
+14 times a kill waited until every connection had a standby again
 
 59 passed, 0 failed

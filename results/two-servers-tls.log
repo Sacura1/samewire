@@ -1,26 +1,26 @@
-copying 10.200.0.3, which holds 192.168.90.70
+copying 10.200.0.2, which holds 192.168.90.70
 
 8 times: a new TLS connection, and then a kill
-  ok    as it comes: covered after 0.7 s; 10.200.0.3 died, and it goes on: 31 right, longest wait 0.86 s, TLSv1.3, goes on
-  ok    with other keys: covered after 0.8 s; 10.200.0.6 died, and it goes on: 30 right, longest wait 0.83 s, TLSv1.3, goes on
-  ok    as it comes: covered after 0.7 s; 10.200.0.7 died, and it goes on: 35 right, longest wait 0.84 s, TLSv1.3, goes on
-  ok    with other keys: covered after 1.0 s; 10.200.0.9 died, and it goes on: 28 right, longest wait 1.46 s, TLSv1.3, goes on
-  ok    as it comes: covered after 0.7 s; 10.200.0.11 died, and it goes on: 35 right, longest wait 0.84 s, TLSv1.3, goes on
-  ok    with other keys: covered after 2.0 s; 10.200.0.12 died, and it goes on: 37 right, longest wait 1.74 s, TLSv1.3, goes on
-  ok    as it comes: covered after 0.8 s; 10.200.0.13 died, and it goes on: 32 right, longest wait 0.99 s, TLSv1.3, goes on
-  ok    with other keys: covered after 2.4 s; 10.200.0.14 died, and it goes on: 45 right, longest wait 1.38 s, TLSv1.3, goes on
+  ok    as it comes: covered after 0.6 s; 10.200.0.2 died, and it goes on: 30 right, longest wait 0.83 s, TLSv1.3, goes on
+  ok    with other keys: covered after 0.5 s; 10.200.0.6 died, and it goes on: 28 right, longest wait 0.83 s, TLSv1.3, goes on
+  ok    as it comes: covered after 0.6 s; 10.200.0.7 died, and it goes on: 30 right, longest wait 0.83 s, TLSv1.3, goes on
+  ok    with other keys: covered after 0.9 s; 10.200.0.9 died, and it goes on: 31 right, longest wait 1.14 s, TLSv1.3, goes on
+  ok    as it comes: covered after 0.6 s; 10.200.0.11 died, and it goes on: 29 right, longest wait 0.83 s, TLSv1.3, goes on
+  ok    with other keys: covered after 1.4 s; 10.200.0.12 died, and it goes on: 38 right, longest wait 0.94 s, TLSv1.3, goes on
+  ok    as it comes: covered after 0.6 s; 10.200.0.13 died, and it goes on: 30 right, longest wait 0.82 s, TLSv1.3, goes on
+  ok    with other keys: covered after 2.2 s; 10.200.0.14 died, and it goes on: 45 right, longest wait 0.83 s, TLSv1.3, goes on
 
 All of them, each through every kill since it was opened
-  ok    1: 370 right, longest wait 3.14 s, TLSv1.3, goes on
-  ok    2: 324 right, longest wait 3.27 s, TLSv1.3, goes on
-  ok    3: 287 right, longest wait 3.23 s, TLSv1.3, goes on
-  ok    4: 228 right, longest wait 3.28 s, TLSv1.3, goes on
-  ok    5: 206 right, longest wait 3.02 s, TLSv1.3, goes on
-  ok    6: 155 right, longest wait 3.02 s, TLSv1.3, goes on
-  ok    7: 103 right, longest wait 1.40 s, TLSv1.3, goes on
-  ok    8: 50 right, longest wait 1.38 s, TLSv1.3, goes on
+  ok    1: 374 right, longest wait 1.37 s, TLSv1.3, goes on
+  ok    2: 322 right, longest wait 1.40 s, TLSv1.3, goes on
+  ok    3: 284 right, longest wait 1.37 s, TLSv1.3, goes on
+  ok    4: 231 right, longest wait 1.40 s, TLSv1.3, goes on
+  ok    5: 177 right, longest wait 1.81 s, TLSv1.3, goes on
+  ok    6: 139 right, longest wait 1.44 s, TLSv1.3, goes on
+  ok    7: 91 right, longest wait 1.35 s, TLSv1.3, goes on
+  ok    8: 47 right, longest wait 0.83 s, TLSv1.3, goes on
 
-A new TLS connection, as it comes: has a standby after 0.7 s in the median, 0.8 s at the most
-A new TLS connection, with other keys on each of the two: has a standby after 1.0 s in the median, 2.4 s at the most
+A new TLS connection, as it comes: has a standby after 0.6 s in the median, 0.6 s at the most
+A new TLS connection, with other keys on each of the two: has a standby after 0.9 s in the median, 2.2 s at the most
 
 16 passed, 0 failed
