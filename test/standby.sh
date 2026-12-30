@@ -82,6 +82,7 @@ except OSError as e:
 open(\"/differs\", \"w\").write(\"%s after %.1f s\" % (how, time.time() - since))
 ' >/dev/null 2>&1 &"
 until_ok 10 in_machine c1 test -e /asked
+sleep 0.5 # until the last answers have been compared: from then on the two can only become the same again
 apart=$(apart)
 kill_machine "$(holder_id "$second")"
 until_ok 10 sh -c "$S watch --once | grep -q '$run-a: $third took $vip over from $second'" && ok "the second standby took over" || no "it did not take over" "$($S status "$(net a)")"
