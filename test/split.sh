@@ -57,11 +57,11 @@ watched() { # NAME CUT-HERE CUT-THERE WHO, that of "either", "here", "there" is 
   for each in c1 c2; do in_machine $each cat /saw | tr -d '\r' > "$state/$each.saw"; done
   # From two seconds after the cut on it is over: whoever still answers was let to.
   awk -v cut="$cut" -v who="$4" '
-    { side = FILENAME ~ /c1/ ? 1 : 2; at = $1 - cut; if (at > 0.5 && at < 7.5) { n[side]++; if (!(side in first)) first[side] = at; last[side] = at } }
+    { at = $1 - cut; if (at > 0.5 && at < 7.5) { n[side]++; if (!(side in first)) first[side] = at; last[side] = at } }
     END { printf "answers while they were cut off: %d on the active one'"'"'s side, %d on the standby'"'"'s", n[1], n[2]
           if (n[1]) printf "; there first after %.1f s", first[1]; if (n[2]) printf "; here first after %.1f s", first[2]; print ""
           if (n[1] && n[2]) exit 1; if (!n[1] && !n[2]) exit 2
-          if (who == "here" && !n[1] || who == "there" && !n[2]) exit 3 }' "$state/c1.saw" "$state/c2.saw" > "$state/said"
+          if (who == "here" && !n[1] || who == "there" && !n[2]) exit 3 }' side=1 "$state/c1.saw" side=2 "$state/c2.saw" > "$state/said"
   case $? in 0) ok "one side went on: $(cat "$state/said")";; 1) no "both sides answered" "$(cat "$state/said")";; 2) no "neither side answered" "$(cat "$state/said"; now)";; *) no "the wrong side went on" "$(cat "$state/said"; now)";; esac
   until_ok 90 is_ready && ok "they have met again, and there is a standby" || no "no standby since" "$(now)"
   for each in c1 c2; do until_ok 10 in_machine $each ping -c 1 -W 1 $vip && ok "$each is answered" || no "$each is not answered"; done
