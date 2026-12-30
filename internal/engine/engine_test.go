@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -60,6 +61,7 @@ type world struct {
 	t       *testing.T
 	workers []*worker
 	boxes   []*box
+	held    atomic.Int64 // the longest that the machines were not asked whether they are there
 }
 
 func in(space netns.NsHandle, do func() error) error {
@@ -316,12 +318,15 @@ func (w *world) beat(keeper *worker) {
 			pair = append(pair, each)
 		}
 	}
+	last := time.Now()
 	go func() {
 		for {
 			select {
 			case <-stop:
 				return
 			case <-time.After(200 * time.Millisecond):
+				w.held.Store(max(w.held.Load(), int64(time.Since(last))))
+				last = time.Now()
 				_ = in(keeper.space, func() error { return keeper.engine.Say(SaysKeeper, theNetwork, pairKey.Address, 5) })
 				for _, each := range pair {
 					_ = each.ask() // one that has died does not answer
@@ -1223,7 +1228,7 @@ func withLoss(t *testing.T, client int) {
 	}
 	time.Sleep(2 * time.Second)
 	if is := w.pairNow(s.on); is.Mode != PairLive {
-		t.Errorf("loss alone ended the pair: %+v", is)
+		t.Errorf("loss alone ended the pair, or that the two were not asked for %v: %+v", time.Duration(w.held.Load()), is)
 		var key FlowKey
 		var flow Flow
 		for all := s.on.engine.Flows.Iterate(); all.Next(&key, &flow); {
