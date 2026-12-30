@@ -620,7 +620,7 @@ func (d *Daemon) renewStandby(network policy.Policy, label policy.Standby, is *s
 		defer d.mutex.Unlock()
 		is.busy, is.apart = false, nil
 		if errors.Is(err, errLeft) {
-			d.log.Info("a standby was not updated, as the active machine is gone", "address", label.Address)
+			d.log.Info("a standby was not updated, and is left as it is", "address", label.Address, "why", err)
 		} else if errors.Is(err, errCannotUpdate) {
 			is.plain = label.Made
 			d.log.Info("a standby cannot be updated in place: it is made anew when that is needed", "address", label.Address, "why", err)
@@ -855,11 +855,11 @@ func (d *Daemon) pairUp(ctx context.Context, network policy.Policy, was, back, n
 	keeper := next.Worker
 	now := was
 	set := func(next policy.Standby) error {
-		if err := d.setStandby(network, now, &next); err != nil {
-			return err
+		err := d.setStandby(network, now, &next)
+		if !errors.Is(err, errStandbyChanged) {
+			now = next // with another error it may be there all the same
 		}
-		now = next
-		return nil
+		return err
 	}
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
@@ -926,12 +926,19 @@ func (d *Daemon) pairUp(ctx context.Context, network policy.Policy, was, back, n
 	}
 	d.mutex.Unlock()
 	if err != nil {
-		if now != was && next.Before != 0 {
+		if next.Before != 0 {
+			// The standby was there before. It is removed only when the label is
+			// known not to name it any more: it may have the address by now.
+			if now == was {
+				return errors.Join(err, errLeft)
+			}
 			if left := d.mayGoOn(network, now, was.Standby, of); left != nil {
 				return errors.Join(err, left)
 			}
-		}
-		if now != was {
+			if back := d.setStandby(network, now, &back); back != nil {
+				return errors.Join(err, back, errLeft)
+			}
+		} else if now != was {
 			if back := d.setStandby(network, now, &back); back != nil && !errors.Is(back, errStandbyChanged) {
 				err = errors.Join(err, back)
 			}

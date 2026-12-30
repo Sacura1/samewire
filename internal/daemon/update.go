@@ -259,7 +259,7 @@ func (d *Daemon) updateStandby(ctx context.Context, network policy.Policy, label
 // the programs have kept what either said. So it takes over from there, except
 // for the connections on which the two differed: those end.
 
-var errLeft = errors.New("the standby takes over as it was, or has done so")
+var errLeft = errors.New("the standby may take over, or has done so")
 
 // halts notes that a standby here is held still, if the pair is one that is being updated.
 func (d *Daemon) halts(machine virtax.Machine) error {
@@ -485,7 +485,8 @@ func (d *Daemon) mayGoOn(network policy.Policy, label policy.Standby, standby ne
 	return nil
 }
 
-// isNeeded reports whether a machine that was to be removed has the address, or may be about to.
+// isNeeded reports whether a machine that was to be removed has the address, or
+// stands by for the one that has it.
 func (d *Daemon) isNeeded(machine virtax.Machine) bool {
 	d.mutex.Lock()
 	defer d.mutex.Unlock()
@@ -495,7 +496,7 @@ func (d *Daemon) isNeeded(machine virtax.Machine) bool {
 				return true
 			}
 			for _, device := range machine.On(network.ID) {
-				if device.Address == label.Active.String() {
+				if device.Address == label.Active.String() || device.Address == label.Standby.String() {
 					return true
 				}
 			}
