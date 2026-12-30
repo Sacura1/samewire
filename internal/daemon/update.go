@@ -200,7 +200,7 @@ func (d *Daemon) updateStandby(ctx context.Context, network policy.Policy, label
 		}
 		known := time.Since(began)
 		if isHere {
-			if err := d.halts(is.copied.ID, label.Address); err != nil {
+			if err := d.halts(is.copied); err != nil {
 				return is.copied, 0, err
 			}
 		}
@@ -262,7 +262,7 @@ func (d *Daemon) updateStandby(ctx context.Context, network policy.Policy, label
 var errLeft = errors.New("the standby takes over as it was, or has done so")
 
 // halts notes that a standby here is held still, if the pair is one that is being updated.
-func (d *Daemon) halts(id string, address netip.Addr) error {
+func (d *Daemon) halts(machine virtax.Machine) error {
 	d.mutex.Lock()
 	defer d.mutex.Unlock()
 	if d.engine == nil || d.state == nil {
@@ -270,7 +270,8 @@ func (d *Daemon) halts(id string, address netip.Addr) error {
 	}
 	for number, network := range d.policies {
 		for _, label := range network.Standbys {
-			if label.Address != address || label.Before == 0 || virtax.AddressOf(label.Worker) != d.state.Config.Underlay {
+			address := label.Address
+			if label.Before == 0 || !isStandbyOf(machine, network, label) || virtax.AddressOf(label.Worker) != d.state.Config.Underlay {
 				continue
 			}
 			var pair engine.Pair
@@ -279,7 +280,7 @@ func (d *Daemon) halts(id string, address netip.Addr) error {
 				continue
 			}
 			if d.engine.Pairs.Lookup(key, &pair) == nil && pair.Made == label.Made && pair.Mode == engine.PairReady {
-				d.halted[holding{number, virtax.AddressOf(address)}] = halted{id: id, made: label.Made}
+				d.halted[holding{number, virtax.AddressOf(address)}] = halted{id: machine.ID, made: label.Made}
 				return nil
 			}
 		}
@@ -490,7 +491,7 @@ func (d *Daemon) isNeeded(machine virtax.Machine) bool {
 	defer d.mutex.Unlock()
 	for _, network := range d.policies {
 		for _, label := range network.Standbys {
-			if label.Before != 0 && machine.Labels[policy.StandbyOf] == label.Address.String() && machine.On(network.ID) != nil {
+			if label.Before != 0 && isStandbyOf(machine, network, label) {
 				return true
 			}
 			for _, device := range machine.On(network.ID) {
@@ -547,8 +548,8 @@ type peers struct {
 	mutex sync.Mutex
 	key   *twin.Key
 	links map[netip.Addr]*grpc.ClientConn
-	// Of which address a machine here is the standby, of the last one asked for.
-	standbys map[string]string
+	// What virtax had of the machines that are standbys, when it was asked last.
+	standbys map[string]virtax.Machine
 }
 
 func (p *peers) own(d *Daemon) (twin.Key, error) {
@@ -725,7 +726,7 @@ type twinsServer struct {
 
 func (s twinsServer) standby(ctx context.Context) (*twin.Monitor, error) {
 	id := twin.About(ctx)
-	if !s.d.isStandby(ctx, id) {
+	if _, is := s.d.standbyHere(ctx, id); !is {
 		return nil, status.Error(codes.PermissionDenied, "that machine is no standby here")
 	}
 	is, err := twin.Find(ctx, twin.Sockets, id)
@@ -735,34 +736,42 @@ func (s twinsServer) standby(ctx context.Context) (*twin.Monitor, error) {
 	return is, nil
 }
 
-// isStandby asks virtax once for each machine: what is a standby stays one until it takes over.
-func (d *Daemon) isStandby(ctx context.Context, id string) bool {
+// isStandbyOf tells it by the network too: others may use the same address.
+func isStandbyOf(machine virtax.Machine, network policy.Policy, label policy.Standby) bool {
+	return machine.Labels[policy.StandbyOf] == label.Address.String() && machine.On(network.ID) != nil
+}
+
+// standbyHere asks virtax once for each machine: what is a standby stays one until it takes over.
+func (d *Daemon) standbyHere(ctx context.Context, id string) (virtax.Machine, bool) {
 	d.peers.mutex.Lock()
 	defer d.peers.mutex.Unlock()
+	machine, known := d.peers.standbys[id]
+	if !known {
+		machines, err := d.settings.API.Machines(ctx)
+		if err != nil {
+			return machine, false
+		}
+		// Several may be updated at a time, and so all are kept.
+		d.peers.standbys = map[string]virtax.Machine{}
+		for _, is := range machines {
+			if is.Labels[policy.StandbyOf] != "" {
+				d.peers.standbys[is.ID] = is
+			}
+		}
+		if machine, known = d.peers.standbys[id]; !known {
+			return machine, false
+		}
+	}
 	d.mutex.Lock()
-	standbys := map[string]bool{}
+	defer d.mutex.Unlock()
 	for _, network := range d.policies {
-		for _, is := range network.Standbys {
-			if d.state != nil && virtax.AddressOf(is.Worker) == d.state.Config.Underlay {
-				standbys[is.Address.String()] = true
+		for _, label := range network.Standbys {
+			if d.state != nil && virtax.AddressOf(label.Worker) == d.state.Config.Underlay && isStandbyOf(machine, network, label) {
+				return machine, true
 			}
 		}
 	}
-	d.mutex.Unlock()
-	if of, known := d.peers.standbys[id]; known {
-		return standbys[of]
-	}
-	machines, err := d.settings.API.Machines(ctx)
-	if err != nil {
-		return false
-	}
-	for _, is := range machines {
-		if of := is.Labels[policy.StandbyOf]; is.ID == id && of != "" {
-			d.peers.standbys = map[string]string{id: of}
-			return standbys[of]
-		}
-	}
-	return false
+	return machine, false
 }
 
 func (s twinsServer) Mark(ctx context.Context, asked *twin.MarkRequest) (*twin.Marked, error) {
@@ -780,13 +789,11 @@ func (s twinsServer) Halt(ctx context.Context, asked *twin.HaltRequest) (*twin.H
 		return nil, err
 	}
 	defer is.Close()
-	s.d.peers.mutex.Lock()
-	of, err := netip.ParseAddr(s.d.peers.standbys[twin.About(ctx)])
-	s.d.peers.mutex.Unlock()
-	if err == nil {
-		err = s.d.halts(twin.About(ctx), of)
+	machine, here := s.d.standbyHere(ctx, twin.About(ctx))
+	if !here {
+		return nil, status.Error(codes.PermissionDenied, "that machine is no standby here")
 	}
-	if err != nil {
+	if err := s.d.halts(machine); err != nil {
 		return nil, status.Error(codes.Aborted, err.Error())
 	}
 	return is.Halt(ctx, asked)
