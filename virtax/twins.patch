@@ -793,10 +793,10 @@ index b818007..6c35761 100644
              .blocking(move |shared| {
 diff --git a/worker/vmm/src/orders/twins.rs b/worker/vmm/src/orders/twins.rs
 new file mode 100644
-index 0000000..93e0431
+index 0000000..901836d
 --- /dev/null
 +++ b/worker/vmm/src/orders/twins.rs
-@@ -0,0 +1,953 @@
+@@ -0,0 +1,969 @@
 +//! Keeps a machine made from a point of another one the same as that one, in
 +//! the vmm it has: see `Twins` in vmm.proto.
 +
@@ -923,6 +923,9 @@ index 0000000..93e0431
 +    halted: Option<u64>,
 +    /// The copy was renewed since it was halted last.
 +    renewed: bool,
++    /// It was told to go on, and is a copy no more. An order to halt or renew
++    /// it whose caller has given up may still come after that.
++    goes_on: bool,
 +}
 +
 +static HALTS: AtomicU64 = AtomicU64::new(1);
@@ -940,6 +943,10 @@ index 0000000..93e0431
 +
 +fn unknown(why: impl std::fmt::Display) -> Status {
 +    Status::failed_precondition(format!("what the machine wrote since then is not known: {why}"))
++}
++
++fn no_copy() -> Status {
++    Status::failed_precondition("it was told to go on, and is a copy no more")
 +}
 +
 +fn module(error: impl std::fmt::Display) -> Status {
@@ -1432,6 +1439,9 @@ index 0000000..93e0431
 +    come: Come,
 +) -> Result<proto::Renewed, Status> {
 +    running(held)?;
++    if marks.goes_on {
++        return Err(no_copy());
++    }
 +    if marks.halted.is_none() {
 +        return Err(Status::failed_precondition("the copy is not halted"));
 +    }
@@ -1610,6 +1620,9 @@ index 0000000..93e0431
 +                if held.phase != Phase::Running {
 +                    return Err(wrong_phase(held.phase));
 +                }
++                if marks.goes_on {
++                    return Err(no_copy());
++                }
 +                marks.renewed = false;
 +                hold(held)?;
 +                // Its state is not wanted, but taking it has its disks quiet.
@@ -1659,6 +1672,7 @@ index 0000000..93e0431
 +    ) -> Result<Response<proto::GoesOn>, Status> {
 +        self.on_marks(|_, held, marks| {
 +            running(held)?;
++            marks.goes_on = true;
 +            if marks.halted.take().is_some() {
 +                let_go(held, true)?;
 +                tracing::info!(machine = %held.machine.id, "the halted copy goes on as it was");
@@ -1707,7 +1721,9 @@ index 0000000..93e0431
 +            .on_marks(move |shared, held, marks| renew(shared, held, marks, come))
 +            .await?;
 +        if !paused {
-+            self.begin_again().await;
++            // Seen through also when the caller gives up meanwhile.
++            let orders = self.clone();
++            let _ = tokio::spawn(async move { orders.begin_again().await }).await;
 +        }
 +        Ok(Response::new(renewed))
 +    }

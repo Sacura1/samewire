@@ -57,8 +57,9 @@ def ask(address, port, name):
             os.rename("/tls.%s.new" % name, "/tls.%s" % name)
             time.sleep(0.1)
     except OSError as e:
-        with open("/tls.%s" % name, "w") as out:
+        with open("/tls.%s.new" % name, "w") as out:
             out.write("%d right, ENDED: %s\n" % (right, e))
+        os.rename("/tls.%s.new" % name, "/tls.%s" % name)
 
 
 if sys.argv[1] == "serve":

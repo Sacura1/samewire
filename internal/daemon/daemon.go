@@ -125,7 +125,7 @@ type Daemon struct {
 
 	twins  map[holding]*twinned // what is needed to update the standbys of machines that run here
 	halted map[holding]halted   // the standbys here that were held still last, to be updated
-	peers peers
+	peers  peers
 }
 
 // Happening is something worth telling.

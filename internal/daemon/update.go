@@ -58,6 +58,7 @@ type twinned struct {
 type halted struct {
 	id   string
 	made uint64
+	over bool // it takes over, and is not to be held still any more
 }
 
 func twinKey(network policy.Policy, label policy.Standby) holding {
@@ -274,8 +275,11 @@ func (d *Daemon) halts(id string, address netip.Addr) error {
 			}
 			var pair engine.Pair
 			key := engine.MovingKey{Network: number, Address: key32(address)}
+			if was := d.halted[holding{number, virtax.AddressOf(address)}]; was.made == label.Made && was.over {
+				continue
+			}
 			if d.engine.Pairs.Lookup(key, &pair) == nil && pair.Made == label.Made && pair.Mode == engine.PairReady {
-				d.halted[holding{number, virtax.AddressOf(address)}] = halted{id, label.Made}
+				d.halted[holding{number, virtax.AddressOf(address)}] = halted{id: id, made: label.Made}
 				return nil
 			}
 		}
@@ -338,9 +342,14 @@ func (d *Daemon) standIn(network policy.Policy, label policy.Standby) error {
 	key := engine.MovingKey{Network: network.Number, Address: key32(label.Address)}
 	d.mutex.Lock()
 	was := d.halted[twinKey(network, label)]
+	if was.made != label.Made {
+		was = halted{made: label.Made}
+	}
+	was.over = true
+	d.halted[twinKey(network, label)] = was
 	d.mutex.Unlock()
 	renewed := false
-	if was.made == label.Made {
+	if was.id != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), marking)
 		defer cancel()
 		machine, err := twin.Find(ctx, twin.Sockets, was.id)

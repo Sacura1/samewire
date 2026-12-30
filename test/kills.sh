@@ -78,6 +78,8 @@ for i in $(seq "$kills"); do
     until_ok 25 all_go_on || true
     waited=$(in_machine c1 cat /waits | tr -d '\r' | awk -v from="$began" '$1 > from && $2 > most { most = $2 } END { printf "%.2f", most }')
     if [ -n "$stuck" ]; then no "kill $i: $dead died, $next has the address, and connections still wait: $stuck"; [ -z "${WHEN_STUCK:-}" ] || . "$WHEN_STUCK"; break; fi
+    # One that has given up does not wait any more.
+    awk "BEGIN { exit !($waited > 25) }" && { no "kill $i: $dead died, $next has the address, and connections ended after $waited s"; [ -z "${WHEN_STUCK:-}" ] || . "$WHEN_STUCK"; break; }
     [ "$waited" != 0.00 ] || { no "kill $i: nobody was connected any more"; break; }
     ok "kill $i: $dead died, $next went on; longest wait $waited s"; echo "$waited" >> "$state/waited"
   else no "kill $i: $next did not take over from $dead" "$(now)"; break; fi
@@ -93,7 +95,7 @@ awk '$1 != NR || $3 != $1 || $4 != $1 || NF != 4' "$state/talk" > "$state/wrong"
 [ -s "$state/wrong" ] && no "not every number had its own answer" "$(head -n 5 "$state/wrong")" || ok "and each of its $(wc -l < "$state/talk") numbers had its own answer"
 if [ -n "${MIDWAY:-}" ]; then
   touch "$state/kept"
-  for i in $(seq "$kills"); do in_machine c1 cat "/tls.$i" | tr -d '\r' >> "$state/tls"; done
+  for i in $(seq "$kills"); do until_ok 40 in_machine c1 test -s "/tls.$i"; in_machine c1 cat "/tls.$i" | tr -d '\r' >> "$state/tls"; done
   for i in $(cat "$state/kept"); do sed -n "${i}p" "$state/tls"; done > "$state/are"
   grep -qv 'goes on$' "$state/are" && no "a TLS connection that had a standby ended" "$(cat "$state/are")" || ok "$(wc -l < "$state/are") TLS connections that had a standby at a later kill: all go on"
   [ "$(wc -l < "$state/tls")" = "$kills" ] && ! grep -vE 'goes on$|ENDED: (closed|.*reset by peer.*|.*EOF.*|.*timed out)$' "$state/tls" &&

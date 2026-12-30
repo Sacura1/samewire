@@ -4,7 +4,7 @@ A standby answers as its original does until a program is given something random
 
 It is a patch to two of virtax 0.1.25's programs:
 
-- **the monitor** (`virtax-vmm`, one for each machine) has a new service, `virtax.vmm.Twins`. `Mark` starts to note what a machine writes. `Halt` holds the copy still and says what it wrote. `Capture` holds the machine still for a moment and gives what either has written, with the state of its processors and devices. `Renew` lays that into the copy and has it go on.
+- **the monitor** (`virtax-vmm`, one for each machine) has a new service, `virtax.vmm.Twins`. `Mark` starts to note what a machine writes. `Halt` holds the copy still and says what it wrote. `Capture` holds the machine still for a moment and gives what either has written, with the state of its processors and devices. `Renew` lays that into the copy and has it go on. `GoOn` has a copy that is held still go on without that, for when its machine has died meanwhile.
 - **the storage server** has another, `virtax.storage.Twins`, which notes the blocks written to a volume, reads them as they were at an instant, and lays others in their place.
 
 Nothing else of virtax changes, neither its worker, its control, its kernel module nor its files, and nothing that virtax does today goes another way. Samewire asks for the new services when it needs them. Where they are not there it says so in its log and makes a new copy, so a cluster can have the change on some workers and not on others.
