@@ -18,27 +18,28 @@ control=${VIRTAX_API:?the address of virtax\'s control}; control=${control#*://}
 rule() { echo "iptables -w $1 INPUT -s $2 ! -p tcp -j DROP; iptables -w $1 OUTPUT -d $2 ! -p tcp -j DROP; iptables -w $1 INPUT -s $2 -p tcp -m multiport ! --ports 22 -j DROP; iptables -w $1 OUTPUT -d $2 -p tcp -m multiport ! --ports 22 -j DROP"; }
 heal() { for peer in "$there_at" "$control"; do sudo sh -c "$(rule -D "$peer")" 2>/dev/null; done; }
 # For the rounds in which the cut comes at the worst moment, Samewire here asks
-# virtax through this: once $state/armed is there, the next update of a standby
+# virtax through this: once $between/armed is there, the next update of a standby
 # still is announced, and the answer to that is cut off.
-drop=/run/systemd/system/samewire.service.d
-undo() { heal; sudo rm -f $drop/midway.conf; sudo systemctl daemon-reload; sudo systemctl restart samewire; finish; }
+drop=/run/systemd/system/samewire.service.d between=/run/samewire-midway # the service has a /tmp of its own
+undo() { heal; sudo rm -rf $drop/midway.conf $between; sudo systemctl daemon-reload; sudo systemctl restart samewire; finish; }
 trap undo EXIT
 real=/usr/local/lib/samewire/vx; [ -x $real ] || real=$(command -v vx)
-cat > "$state/vx" <<END
+sudo install -d -o "$UID" $between
+cat > $between/vx <<END
 #!/bin/sh
 case "\$1 \$2 \$*" in "network update "*samewire.standby=*@*/*.*)
-  if rmdir "$state/armed" 2>/dev/null; then
+  if rmdir "$between/armed" 2>/dev/null; then
     "$real" "\$@"
     systemd-run -q --on-active=9 --timer-property=AccuracySec=50ms sh -c "$(rule -D "$there_at"); $(rule -D "$control")"
     $(rule -I "$there_at"); $(rule -I "$control")
-    date +%s.%N > "$state/cut"
+    (umask 022; date +%s.%N > "$between/cut")
     exit 1
   fi;;
 esac
 exec "$real" "\$@"
 END
-chmod 755 "$state" "$state/vx"
-sudo mkdir -p $drop; printf '[Service]\nEnvironment=SAMEWIRE_VX=%s\n' "$state/vx" | sudo tee $drop/midway.conf >/dev/null
+chmod 755 $between/vx
+sudo mkdir -p $drop; printf '[Service]\nEnvironment=SAMEWIRE_VX=%s\n' $between/vx | sudo tee $drop/midway.conf >/dev/null
 sudo systemctl daemon-reload; sudo systemctl restart samewire
 image; network a
 machine srv a --on "$here_name" & machine c1 a --on "$here_name" & machine c2 a --on "$there_name" & wait
@@ -77,13 +78,13 @@ for i in $(seq $((rounds + worst))); do
   in_machine c2 sh -c "nohup python3 -c '$(cat "$here/client.py")' $vip round$i 0.1 >/dev/null 2>&1 &"
   in_machine c1 sh -c "rm -f /saw; nohup timeout 14 python3 -uc '$look' > /saw 2>/dev/null &"; sleep 2
   before=$(met)
-  [ -z "$at_worst" ] || { rm -f "$state/cut"; mkdir "$state/armed"; }
+  [ -z "$at_worst" ] || { rm -f "$between/cut"; mkdir "$between/armed"; }
   # The machine asks half a second from now, and the cut comes about when the two are seen to differ.
   in_machine c2 sh -c "(sleep 0.5; echo 5444 > /ask.$i) >/dev/null 2>&1 &"
   if [ -n "$at_worst" ]; then
-    is_cut() { [ -s "$state/cut" ]; }
-    until_ok 8 is_cut || { no "no update was announced"; rmdir "$state/armed"; continue; }
-    cut=$(cat "$state/cut")
+    is_cut() { [ -s "$between/cut" ]; }
+    until_ok 8 is_cut || { no "no update was announced"; rmdir "$between/armed"; continue; }
+    cut=$(cat "$between/cut"); [ -n "$cut" ] || { no "the time of the cut is not known"; break; }
   else
     sleep "0.$((40 + RANDOM % 50))"
     cut=$(date +%s.%N)
