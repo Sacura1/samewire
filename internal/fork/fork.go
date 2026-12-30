@@ -33,6 +33,8 @@ type Forker struct {
 	Holding func(context.Context) (map[string][]netip.Addr, error)
 	Say     func(format string, args ...any)
 	Records string // the directory for the records of forks in the making
+	// Stays reports of a machine that a record has removed whether it is not to be.
+	Stays func(virtax.Machine) bool
 }
 
 // Options are how a fork is to be made.

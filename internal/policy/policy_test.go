@@ -48,9 +48,9 @@ func TestKeptAddressesAreReadByDevice(t *testing.T) {
 }
 
 func TestStandbysAreReadAsWritten(t *testing.T) {
-	text := "192.168.90.10=10.200.0.3,192.168.90.11=10.200.0.4/@172.16.0.2/lk3j,192.168.90.12=10.200.0.5/10.200.0.6@172.16.0.1/zz9/asks"
+	text := "192.168.90.10=10.200.0.3,192.168.90.11=10.200.0.4/@172.16.0.2/lk3j,192.168.90.12=10.200.0.5/10.200.0.6@172.16.0.1/zz9/asks,192.168.90.13=10.200.0.7/@172.16.0.1/zza.zz9/asks"
 	all, err := ParseStandbys(text)
-	if err != nil || len(all) != 3 {
+	if err != nil || len(all) != 4 {
 		t.Fatalf("%v %v", all, err)
 	}
 	if wanted := all[0]; wanted.Made != 0 || wanted.Standby.IsValid() || wanted.Worker.IsValid() {
@@ -61,6 +61,9 @@ func TestStandbysAreReadAsWritten(t *testing.T) {
 	}
 	if ready := all[2]; ready.Standby.String() != "10.200.0.6" || ready.Active.String() != "10.200.0.5" || ready.Worker.String() != "172.16.0.1" || !ready.Asks {
 		t.Errorf("one that is ready: %+v", ready)
+	}
+	if again := all[3]; again.Before != all[2].Made || again.Made != all[2].Made+1 || !again.Asks || again.Standby.IsValid() {
+		t.Errorf("one that is made the same again: %+v", again)
 	}
 	if again := StandbyText(all); again != text {
 		t.Errorf("written as %s", again)

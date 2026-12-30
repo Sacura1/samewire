@@ -73,6 +73,9 @@ struct pair {
     __u64 spoke[2]; /* at the keeper: when each machine was last heard */
     __u32 asks;     /* no side goes on without the other before it is settled which */
     __u32 wants;    /* at the keeper: it would */
+    /* While the standby is made the same again, and when it then has to take
+     * over as it was: the pair that it was the standby of until then. */
+    __u64 before;
 };
 
 /* The keeper's daemon says five times a second that it is there, and its
@@ -192,6 +195,9 @@ struct side {
 #define FLOW_GOT 32  /* `client_got` does: a SYN confirms nothing */
 #define FLOW_GIVEN 64  /* `given` does */
 #define FLOW_SHOWN 128 /* `shown` does */
+#define FLOW_DIFFERED 256 /* the standby as it was before it is made the same again differs */
+#define FLOW_FELL 512 /* the standby's `got` is from the pair before */
+#define FLOW_NUMBERED 1024 /* and its `start` and `sent` are what the active one's numbers were at its end */
 
 struct flow {
     struct bpf_spin_lock lock;
@@ -374,7 +380,7 @@ static __always_inline int pair_stands(struct pair *pair, __u32 here) {
         return 0;
     /* What is given to a silent keeper is lost, and so nothing is said that
      * the other side does not know of. The daemon ends this. */
-    if (pair->asks && pair->mode == PAIR_LIVE)
+    if (pair->asks && (pair->mode == PAIR_LIVE || pair->before))
         return 1;
     if ((__s64)(bpf_ktime_get_ns() - pair->heard) < (__s64)KEEPER_SILENT)
         return 1;
@@ -1100,12 +1106,43 @@ static __always_inline struct flow *new_flow(struct room *room, struct flow_key 
     return bpf_map_lookup_elem(&flows, key);
 }
 
-static __always_inline struct flow *flow_of(struct room *room, struct flow_key *key, __u64 made,
+static __always_inline struct flow *flow_of(struct room *room, struct flow_key *key, struct pair *pair,
                                             int make) {
     struct flow *flow = bpf_map_lookup_elem(&flows, key);
-    if (flow && flow->made == made)
+    if (flow && flow->made == pair->made)
         return flow;
-    return make ? new_flow(room, key, made, 0, 0) : 0;
+    if (!make)
+        return 0;
+    __u32 is = 0, got = 0, start = 0, sent = 0;
+    if (flow && pair->before && flow->made == pair->before) {
+        /* The standby may yet have to take over as it was then. */
+        if (flow->is & FLOW_APART) {
+            is = FLOW_DIFFERED;
+        } else if (flow->side[1].is & SIDE_KNOWN) {
+            is = FLOW_FELL;
+            got = flow->side[1].got;
+        }
+        /* Or as the active one, before its worker has given it the numbers. */
+        if (flow->side[0].is & SIDE_KNOWN) {
+            is |= FLOW_NUMBERED;
+            start = flow->is & FLOW_OPENED ? 0 : flow->side[0].start;
+            sent = flow->side[0].sent;
+        }
+    }
+    flow = new_flow(room, key, pair->made, is, 0);
+    if (flow && is & FLOW_FELL)
+        flow->side[1].got = got;
+    if (flow && is & FLOW_NUMBERED) {
+        flow->side[1].start = start;
+        flow->side[1].sent = sent;
+    }
+    return flow;
+}
+
+/* Whether a connection was the other machine's alone, and not `mine`'s. */
+static __always_inline int is_others(struct pair *pair, struct flow *flow, __u32 mine) {
+    return (flow->is & FLOW_APART && flow->whose != mine) ||
+           (flow->is & FLOW_DIFFERED && pair->before && pair->mode == PAIR_ALONE && mine);
 }
 
 /* ---- from the client ---- */
@@ -1167,7 +1204,7 @@ static __noinline int to_pair(struct __sk_buff *skb, __u64 network, __u32 addres
                 flow->whose = active;
         }
     } else {
-        flow = flow_of(room, &is->key, pair->made, 1);
+        flow = flow_of(room, &is->key, pair, 1);
     }
     __u64 clock = bpf_ktime_get_ns();
     __u32 what = TO_ACTIVE, ask = is->seq, heard = is->ack;
@@ -1176,7 +1213,7 @@ static __noinline int to_pair(struct __sk_buff *skb, __u64 network, __u32 addres
     int lost = own && own->is & SKEW_LOST;
     key.machine = other;
     struct skew *skew = bpf_map_lookup_elem(&skews, &key);
-    if (lost || (flow && flow->is & FLOW_APART && flow->whose != active)) {
+    if (lost || (flow && is_others(pair, flow, active))) {
         /* It was the other one's alone, and that one is gone. */
         room->bare = (struct bare){
             .from = address, .to = client, .from_port = is->key.port, .to_port = is->key.client_port,
@@ -1198,7 +1235,7 @@ static __noinline int to_pair(struct __sk_buff *skb, __u64 network, __u32 addres
             flow->client_sent = is->end;
             /* What came before this byte the client was told of, or it comes again. */
             if (!(flow->is & FLOW_OPENED) && !(s->is & SIDE_KNOWN) &&
-                (!(a->is & SIDE_KNOWN) || SEQ_AFTER(s->got, is->seq)))
+                (!(a->is & SIDE_KNOWN || flow->is & FLOW_FELL) || SEQ_AFTER(s->got, is->seq)))
                 s->got = is->seq;
         }
         if (SEQ_AFTER(is->end, flow->client_sent))
@@ -1320,7 +1357,10 @@ static __noinline int from_pair(struct __sk_buff *skb, __u64 network, __u32 addr
         return TC_ACT_SHOT;
     __u32 active = pair->active & 1, mode = pair->mode;
     __u32 mine = pair->machine[0] == machine ? 0 : 1;
-    if (pair->machine[mine] != machine || (mine != active && mode != PAIR_LIVE))
+    /* What a standby says that is about to be held still and made the same
+     * again is only kept: it may have to take over as it was. */
+    int old = mine != active && mode == PAIR_READY && pair->before;
+    if (pair->machine[mine] != machine || (mine != active && mode != PAIR_LIVE && !old))
         return TC_ACT_SHOT;
     __u32 client = ip->daddr, target = holder_of(network, client);
     if (!target)
@@ -1343,7 +1383,9 @@ static __noinline int from_pair(struct __sk_buff *skb, __u64 network, __u32 addr
     __builtin_memcpy(&is->key.client_port, room->now + 2, 2);
 
     int opens = is->flags & TCP_SYN;
-    struct flow *flow = flow_of(room, &is->key, pair->made, mine == active);
+    if (old && (opens || !is->length))
+        return TC_ACT_SHOT;
+    struct flow *flow = flow_of(room, &is->key, pair, mine == active || old);
     if (!flow) {
         /* No room for one more, or nothing the standby should say. */
         if (mine != active)
@@ -1375,7 +1417,7 @@ static __noinline int from_pair(struct __sk_buff *skb, __u64 network, __u32 addr
             skew->clock = other->stamp + (__u32)((clock - other->stamped) / 1000000) - is->stamp;
         bpf_map_update_elem(&skews, key, skew, BPF_ANY);
     }
-    if (flow->is & FLOW_APART && flow->whose != mine)
+    if (is_others(pair, flow, mine))
         return TC_ACT_SHOT;
     int changed = as_the_clients(skb, machine);
     if (changed < 0 || (changed && put_wanted(skb)))
@@ -1399,6 +1441,15 @@ static __noinline int from_pair(struct __sk_buff *skb, __u64 network, __u32 addr
                 send_clone(skb, network, target, 0);
             return TC_ACT_SHOT;
         }
+    }
+
+    if (old) {
+        if (room->saying.differs) {
+            bpf_spin_lock(&flow->lock);
+            flow->is |= FLOW_DIFFERED;
+            bpf_spin_unlock(&flow->lock);
+        }
+        return TC_ACT_SHOT;
     }
 
     /* What it says is summed before the lock is taken: one machine's packets
@@ -1475,6 +1526,8 @@ __noinline int decide(void) {
         } else if (++me->tries >= TRIES_ALIVE && clock - me->ended > CLOSE_AGREES) {
             what |= NOW_LEAVE << 8;
         }
+    } else if (opens && mode == PAIR_READY && pair->before) {
+        /* The standby as it was has numbers of its own for it. The client asks again. */
     } else if (opens && me->is & SIDE_KNOWN) {
         /* The client has not said that it heard. */
         if (mine == active)
@@ -1542,7 +1595,7 @@ __noinline int decide(void) {
                 what |= NOW_LEAVE << 8;
         }
         if (!known && !(flow->is & FLOW_OPENED) && mine == active && !(other->is & SIDE_KNOWN) &&
-            (!(flow->is & FLOW_CLIENT) || SEQ_AFTER(other->got, is->ack)))
+            (!(flow->is & (FLOW_CLIENT | FLOW_FELL)) || SEQ_AFTER(other->got, is->ack)))
             other->got = is->ack; /* as far as a copy of it has all */
         /* What the standby says is of use only from here on, for its numbers are
          * those of the active one. It is asked once: to a second question within
@@ -1569,6 +1622,8 @@ __noinline int decide(void) {
             flow->whose = active;
             alone = 1;
         }
+        if (mode == PAIR_READY && pair->before && room->saying.differs)
+            flow->is |= FLOW_DIFFERED;
         /* The client gets the active one's bytes and no others, at once: the
          * standby's may turn out to differ. But one that says nothing more
          * while the active one does is not waited for on this connection. */

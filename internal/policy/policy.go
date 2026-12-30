@@ -108,6 +108,10 @@ func Of(network virtax.Network, on bool) Policy {
 //	ADDRESS=ACTIVE/@WORKER/MADE          it is being made, on that worker
 //	ADDRESS=ACTIVE/STANDBY@WORKER/MADE   it is there
 //
+// While it is made the same as the active machine again, MADE is followed by a
+// dot and what it was before: if the active one dies meanwhile, the standby
+// takes over as it was then.
+//
 // With /asks behind that, neither side goes on without the other before
 // virtax's control has settled which.
 type Standby struct {
@@ -116,7 +120,17 @@ type Standby struct {
 	Standby netip.Addr // the one that is ready to
 	Worker  netip.Addr // of the standby
 	Made    uint64     // when, in milliseconds: it tells one standby from the next
+	Before  uint64     // what Made was, while the standby is made the same again
 	Asks    bool
+}
+
+// InLabel is the standby as its label has it. That does not name the machine
+// while it is made the same as the active one again.
+func (s Standby) InLabel() Standby {
+	if s.Before != 0 {
+		s.Standby = netip.Addr{}
+	}
+	return s
 }
 
 const (
@@ -141,6 +155,9 @@ func (s Standby) String() string {
 		is += s.Standby.String()
 	}
 	is += "@" + s.Worker.String() + "/" + Mark(s.Made)
+	if s.Before != 0 {
+		is += "." + Mark(s.Before)
+	}
 	if s.Asks {
 		is += "/" + asks
 	}
@@ -176,7 +193,9 @@ func ParseStandbys(text string) ([]Standby, error) {
 				is.Standby, failures[2] = four(standby)
 			}
 			is.Worker, failures[3] = four(worker)
-			is.Made, _ = strconv.ParseUint(fields[2], 36, 64)
+			made, before, _ := strings.Cut(fields[2], ".")
+			is.Made, _ = strconv.ParseUint(made, 36, 64)
+			is.Before, _ = strconv.ParseUint(before, 36, 64)
 		}
 		if err := errors.Join(failures[:]...); err != nil || (len(fields) != 1 && is.Made == 0) {
 			return all, fmt.Errorf("%q is not an address and its machines", part)

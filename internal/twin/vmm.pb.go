@@ -557,6 +557,87 @@ func (x *Halted) GetDisks() []*DiskRuns {
 	return nil
 }
 
+type GoOnRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GoOnRequest) Reset() {
+	*x = GoOnRequest{}
+	mi := &file_vmm_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GoOnRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GoOnRequest) ProtoMessage() {}
+
+func (x *GoOnRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_vmm_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GoOnRequest.ProtoReflect.Descriptor instead.
+func (*GoOnRequest) Descriptor() ([]byte, []int) {
+	return file_vmm_proto_rawDescGZIP(), []int{11}
+}
+
+type GoesOn struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// It has gone on as the other machine already.
+	Renewed       bool `protobuf:"varint,1,opt,name=renewed,proto3" json:"renewed,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GoesOn) Reset() {
+	*x = GoesOn{}
+	mi := &file_vmm_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GoesOn) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GoesOn) ProtoMessage() {}
+
+func (x *GoesOn) ProtoReflect() protoreflect.Message {
+	mi := &file_vmm_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GoesOn.ProtoReflect.Descriptor instead.
+func (*GoesOn) Descriptor() ([]byte, []int) {
+	return file_vmm_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *GoesOn) GetRenewed() bool {
+	if x != nil {
+		return x.Renewed
+	}
+	return false
+}
+
 type CaptureRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Mark  uint64                 `protobuf:"varint,1,opt,name=mark,proto3" json:"mark,omitempty"`
@@ -571,7 +652,7 @@ type CaptureRequest struct {
 
 func (x *CaptureRequest) Reset() {
 	*x = CaptureRequest{}
-	mi := &file_vmm_proto_msgTypes[11]
+	mi := &file_vmm_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -583,7 +664,7 @@ func (x *CaptureRequest) String() string {
 func (*CaptureRequest) ProtoMessage() {}
 
 func (x *CaptureRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_vmm_proto_msgTypes[11]
+	mi := &file_vmm_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -596,7 +677,7 @@ func (x *CaptureRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CaptureRequest.ProtoReflect.Descriptor instead.
 func (*CaptureRequest) Descriptor() ([]byte, []int) {
-	return file_vmm_proto_rawDescGZIP(), []int{11}
+	return file_vmm_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *CaptureRequest) GetMark() uint64 {
@@ -642,7 +723,7 @@ type Captured struct {
 
 func (x *Captured) Reset() {
 	*x = Captured{}
-	mi := &file_vmm_proto_msgTypes[12]
+	mi := &file_vmm_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -654,7 +735,7 @@ func (x *Captured) String() string {
 func (*Captured) ProtoMessage() {}
 
 func (x *Captured) ProtoReflect() protoreflect.Message {
-	mi := &file_vmm_proto_msgTypes[12]
+	mi := &file_vmm_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -667,7 +748,7 @@ func (x *Captured) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Captured.ProtoReflect.Descriptor instead.
 func (*Captured) Descriptor() ([]byte, []int) {
-	return file_vmm_proto_rawDescGZIP(), []int{12}
+	return file_vmm_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *Captured) GetIs() isCaptured_Is {
@@ -740,7 +821,7 @@ type Renewed struct {
 
 func (x *Renewed) Reset() {
 	*x = Renewed{}
-	mi := &file_vmm_proto_msgTypes[13]
+	mi := &file_vmm_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -752,7 +833,7 @@ func (x *Renewed) String() string {
 func (*Renewed) ProtoMessage() {}
 
 func (x *Renewed) ProtoReflect() protoreflect.Message {
-	mi := &file_vmm_proto_msgTypes[13]
+	mi := &file_vmm_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -765,7 +846,7 @@ func (x *Renewed) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Renewed.ProtoReflect.Descriptor instead.
 func (*Renewed) Descriptor() ([]byte, []int) {
-	return file_vmm_proto_rawDescGZIP(), []int{13}
+	return file_vmm_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *Renewed) GetMark() uint64 {
@@ -804,7 +885,7 @@ type Captured_State struct {
 
 func (x *Captured_State) Reset() {
 	*x = Captured_State{}
-	mi := &file_vmm_proto_msgTypes[14]
+	mi := &file_vmm_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -816,7 +897,7 @@ func (x *Captured_State) String() string {
 func (*Captured_State) ProtoMessage() {}
 
 func (x *Captured_State) ProtoReflect() protoreflect.Message {
-	mi := &file_vmm_proto_msgTypes[14]
+	mi := &file_vmm_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -829,7 +910,7 @@ func (x *Captured_State) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Captured_State.ProtoReflect.Descriptor instead.
 func (*Captured_State) Descriptor() ([]byte, []int) {
-	return file_vmm_proto_rawDescGZIP(), []int{12, 0}
+	return file_vmm_proto_rawDescGZIP(), []int{14, 0}
 }
 
 func (x *Captured_State) GetState() []byte {
@@ -875,7 +956,7 @@ type Captured_Piece struct {
 
 func (x *Captured_Piece) Reset() {
 	*x = Captured_Piece{}
-	mi := &file_vmm_proto_msgTypes[15]
+	mi := &file_vmm_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -887,7 +968,7 @@ func (x *Captured_Piece) String() string {
 func (*Captured_Piece) ProtoMessage() {}
 
 func (x *Captured_Piece) ProtoReflect() protoreflect.Message {
-	mi := &file_vmm_proto_msgTypes[15]
+	mi := &file_vmm_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -900,7 +981,7 @@ func (x *Captured_Piece) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Captured_Piece.ProtoReflect.Descriptor instead.
 func (*Captured_Piece) Descriptor() ([]byte, []int) {
-	return file_vmm_proto_rawDescGZIP(), []int{12, 1}
+	return file_vmm_proto_rawDescGZIP(), []int{14, 1}
 }
 
 func (x *Captured_Piece) GetBlock() string {
@@ -940,7 +1021,7 @@ type Captured_End struct {
 
 func (x *Captured_End) Reset() {
 	*x = Captured_End{}
-	mi := &file_vmm_proto_msgTypes[16]
+	mi := &file_vmm_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -952,7 +1033,7 @@ func (x *Captured_End) String() string {
 func (*Captured_End) ProtoMessage() {}
 
 func (x *Captured_End) ProtoReflect() protoreflect.Message {
-	mi := &file_vmm_proto_msgTypes[16]
+	mi := &file_vmm_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -965,7 +1046,7 @@ func (x *Captured_End) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Captured_End.ProtoReflect.Descriptor instead.
 func (*Captured_End) Descriptor() ([]byte, []int) {
-	return file_vmm_proto_rawDescGZIP(), []int{12, 2}
+	return file_vmm_proto_rawDescGZIP(), []int{14, 2}
 }
 
 func (x *Captured_End) GetPieces() uint64 {
@@ -1006,7 +1087,10 @@ const file_vmm_proto_rawDesc = "" +
 	"\x04mark\x18\x01 \x01(\x04R\x04mark\"]\n" +
 	"\x06Halted\x12'\n" +
 	"\x06memory\x18\x01 \x03(\v2\x0f.virtax.vmm.RunR\x06memory\x12*\n" +
-	"\x05disks\x18\x02 \x03(\v2\x14.virtax.vmm.DiskRunsR\x05disks\"\x8d\x01\n" +
+	"\x05disks\x18\x02 \x03(\v2\x14.virtax.vmm.DiskRunsR\x05disks\"\r\n" +
+	"\vGoOnRequest\"\"\n" +
+	"\x06GoesOn\x12\x18\n" +
+	"\arenewed\x18\x01 \x01(\bR\arenewed\"\x8d\x01\n" +
 	"\x0eCaptureRequest\x12\x12\n" +
 	"\x04mark\x18\x01 \x01(\x04R\x04mark\x12'\n" +
 	"\x06memory\x18\x02 \x03(\v2\x0f.virtax.vmm.RunR\x06memory\x12*\n" +
@@ -1035,10 +1119,11 @@ const file_vmm_proto_rawDesc = "" +
 	"\n" +
 	"started_us\x18\x03 \x01(\x04R\tstartedUs2G\n" +
 	"\x03Vmm\x12@\n" +
-	"\aHolding\x12\x1a.virtax.vmm.HoldingRequest\x1a\x19.virtax.vmm.HoldingAnswer2\xe6\x01\n" +
+	"\aHolding\x12\x1a.virtax.vmm.HoldingRequest\x1a\x19.virtax.vmm.HoldingAnswer2\x9b\x02\n" +
 	"\x05Twins\x123\n" +
 	"\x04Mark\x12\x17.virtax.vmm.MarkRequest\x1a\x12.virtax.vmm.Marked\x123\n" +
-	"\x04Halt\x12\x17.virtax.vmm.HaltRequest\x1a\x12.virtax.vmm.Halted\x12=\n" +
+	"\x04Halt\x12\x17.virtax.vmm.HaltRequest\x1a\x12.virtax.vmm.Halted\x123\n" +
+	"\x04GoOn\x12\x17.virtax.vmm.GoOnRequest\x1a\x12.virtax.vmm.GoesOn\x12=\n" +
 	"\aCapture\x12\x1a.virtax.vmm.CaptureRequest\x1a\x14.virtax.vmm.Captured0\x01\x124\n" +
 	"\x05Renew\x12\x14.virtax.vmm.Captured\x1a\x13.virtax.vmm.Renewed(\x01B+Z)github.com/Sacura1/samewire/internal/twinb\x06proto3"
 
@@ -1054,7 +1139,7 @@ func file_vmm_proto_rawDescGZIP() []byte {
 	return file_vmm_proto_rawDescData
 }
 
-var file_vmm_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
+var file_vmm_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
 var file_vmm_proto_goTypes = []any{
 	(*HoldingRequest)(nil), // 0: virtax.vmm.HoldingRequest
 	(*HoldingAnswer)(nil),  // 1: virtax.vmm.HoldingAnswer
@@ -1067,12 +1152,14 @@ var file_vmm_proto_goTypes = []any{
 	(*Marked)(nil),         // 8: virtax.vmm.Marked
 	(*HaltRequest)(nil),    // 9: virtax.vmm.HaltRequest
 	(*Halted)(nil),         // 10: virtax.vmm.Halted
-	(*CaptureRequest)(nil), // 11: virtax.vmm.CaptureRequest
-	(*Captured)(nil),       // 12: virtax.vmm.Captured
-	(*Renewed)(nil),        // 13: virtax.vmm.Renewed
-	(*Captured_State)(nil), // 14: virtax.vmm.Captured.State
-	(*Captured_Piece)(nil), // 15: virtax.vmm.Captured.Piece
-	(*Captured_End)(nil),   // 16: virtax.vmm.Captured.End
+	(*GoOnRequest)(nil),    // 11: virtax.vmm.GoOnRequest
+	(*GoesOn)(nil),         // 12: virtax.vmm.GoesOn
+	(*CaptureRequest)(nil), // 13: virtax.vmm.CaptureRequest
+	(*Captured)(nil),       // 14: virtax.vmm.Captured
+	(*Renewed)(nil),        // 15: virtax.vmm.Renewed
+	(*Captured_State)(nil), // 16: virtax.vmm.Captured.State
+	(*Captured_Piece)(nil), // 17: virtax.vmm.Captured.Piece
+	(*Captured_End)(nil),   // 18: virtax.vmm.Captured.End
 }
 var file_vmm_proto_depIdxs = []int32{
 	2,  // 0: virtax.vmm.HoldingAnswer.spare:type_name -> virtax.vmm.Spare
@@ -1083,23 +1170,25 @@ var file_vmm_proto_depIdxs = []int32{
 	6,  // 5: virtax.vmm.Halted.disks:type_name -> virtax.vmm.DiskRuns
 	5,  // 6: virtax.vmm.CaptureRequest.memory:type_name -> virtax.vmm.Run
 	6,  // 7: virtax.vmm.CaptureRequest.disks:type_name -> virtax.vmm.DiskRuns
-	14, // 8: virtax.vmm.Captured.state:type_name -> virtax.vmm.Captured.State
-	15, // 9: virtax.vmm.Captured.piece:type_name -> virtax.vmm.Captured.Piece
-	16, // 10: virtax.vmm.Captured.end:type_name -> virtax.vmm.Captured.End
+	16, // 8: virtax.vmm.Captured.state:type_name -> virtax.vmm.Captured.State
+	17, // 9: virtax.vmm.Captured.piece:type_name -> virtax.vmm.Captured.Piece
+	18, // 10: virtax.vmm.Captured.end:type_name -> virtax.vmm.Captured.End
 	5,  // 11: virtax.vmm.Captured.Piece.runs:type_name -> virtax.vmm.Run
 	5,  // 12: virtax.vmm.Captured.Piece.zeros:type_name -> virtax.vmm.Run
 	0,  // 13: virtax.vmm.Vmm.Holding:input_type -> virtax.vmm.HoldingRequest
 	7,  // 14: virtax.vmm.Twins.Mark:input_type -> virtax.vmm.MarkRequest
 	9,  // 15: virtax.vmm.Twins.Halt:input_type -> virtax.vmm.HaltRequest
-	11, // 16: virtax.vmm.Twins.Capture:input_type -> virtax.vmm.CaptureRequest
-	12, // 17: virtax.vmm.Twins.Renew:input_type -> virtax.vmm.Captured
-	1,  // 18: virtax.vmm.Vmm.Holding:output_type -> virtax.vmm.HoldingAnswer
-	8,  // 19: virtax.vmm.Twins.Mark:output_type -> virtax.vmm.Marked
-	10, // 20: virtax.vmm.Twins.Halt:output_type -> virtax.vmm.Halted
-	12, // 21: virtax.vmm.Twins.Capture:output_type -> virtax.vmm.Captured
-	13, // 22: virtax.vmm.Twins.Renew:output_type -> virtax.vmm.Renewed
-	18, // [18:23] is the sub-list for method output_type
-	13, // [13:18] is the sub-list for method input_type
+	11, // 16: virtax.vmm.Twins.GoOn:input_type -> virtax.vmm.GoOnRequest
+	13, // 17: virtax.vmm.Twins.Capture:input_type -> virtax.vmm.CaptureRequest
+	14, // 18: virtax.vmm.Twins.Renew:input_type -> virtax.vmm.Captured
+	1,  // 19: virtax.vmm.Vmm.Holding:output_type -> virtax.vmm.HoldingAnswer
+	8,  // 20: virtax.vmm.Twins.Mark:output_type -> virtax.vmm.Marked
+	10, // 21: virtax.vmm.Twins.Halt:output_type -> virtax.vmm.Halted
+	12, // 22: virtax.vmm.Twins.GoOn:output_type -> virtax.vmm.GoesOn
+	14, // 23: virtax.vmm.Twins.Capture:output_type -> virtax.vmm.Captured
+	15, // 24: virtax.vmm.Twins.Renew:output_type -> virtax.vmm.Renewed
+	19, // [19:25] is the sub-list for method output_type
+	13, // [13:19] is the sub-list for method input_type
 	13, // [13:13] is the sub-list for extension type_name
 	13, // [13:13] is the sub-list for extension extendee
 	0,  // [0:13] is the sub-list for field type_name
@@ -1114,7 +1203,7 @@ func file_vmm_proto_init() {
 		(*HoldingAnswer_Spare)(nil),
 		(*HoldingAnswer_Busy)(nil),
 	}
-	file_vmm_proto_msgTypes[12].OneofWrappers = []any{
+	file_vmm_proto_msgTypes[14].OneofWrappers = []any{
 		(*Captured_State_)(nil),
 		(*Captured_Piece_)(nil),
 		(*Captured_End_)(nil),
@@ -1125,7 +1214,7 @@ func file_vmm_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_vmm_proto_rawDesc), len(file_vmm_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   17,
+			NumMessages:   19,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

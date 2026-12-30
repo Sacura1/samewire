@@ -41,6 +41,10 @@ service Twins {
   // Holds the copy still and tells what it has written since its mark. It
   // goes on by itself when no Renew comes within ten seconds.
   rpc Halt(HaltRequest) returns (Halted);
+  // Has a halted copy go on as it was, at once, and says whether the copy is
+  // what the last Halt found. A Renew that has not had all by then changes
+  // nothing any more.
+  rpc GoOn(GoOnRequest) returns (GoesOn);
   // Holds the machine still for as long as it takes to read its state, what
   // it wrote since its mark, and what the copy did.
   rpc Capture(CaptureRequest) returns (stream Captured);
@@ -77,6 +81,13 @@ message HaltRequest {
 message Halted {
   repeated Run memory = 1;
   repeated DiskRuns disks = 2;
+}
+
+message GoOnRequest {}
+
+message GoesOn {
+  // It has gone on as the other machine already.
+  bool renewed = 1;
 }
 
 message CaptureRequest {

@@ -9,7 +9,11 @@
 # kill comes up to 3 seconds after the standby is ready, or always PAUSE. With
 # TLS=1 a new TLS connection is opened before each kill, on every other of which
 # the two machines pick different keys. It has to have a standby before the kill,
-# and to go on through that and all later ones.
+# and to go on through that and all later ones. With MIDWAY=1 as well, every new
+# one differs, and the kill comes at the time it is opened, or up to half a second
+# later: before, while or just after the standby is updated for it. Then it alone
+# may end. All others go on, those that had a standby before the kill to the last,
+# and none has a wrong answer.
 . "$(dirname "$0")/lib.sh"
 trap finish EXIT
 S="sudo samewire"
@@ -49,13 +53,18 @@ section "$kills kills, with virtax $(vx version | cut -d' ' -f2 | tr -d ,) and $
 for i in $(seq "$kills"); do
   until_ok 90 is_ready || { no "kill $i: no standby is ready" "$(now)"; break; }
   sleep "${PAUSE:-$((RANDOM % 3)).$((RANDOM % 10))}"
-  if [ -n "${TLS:-}" ]; then
+  if [ -n "${MIDWAY:-}" ]; then
+    until_ok 90 is_covered || { no "kill $i: not every connection has a standby" "$(now)"; break; }
+    [ "$i" = 1 ] || ! in_machine c1 grep -q 'goes on$' "/tls.$((i - 1))" || echo "$((i - 1))" >> "$state/kept"
+    in_machine c1 sh -c "echo 5444 > /ask.$i"
+    sleep "0.$(printf %03d $((RANDOM % 500)))"
+  elif [ -n "${TLS:-}" ]; then
     in_machine c1 sh -c "echo $((5443 + (i + 1) % 2)) > /ask.$i"; began=$(date +%s%N)
-    until_ok 10 in_machine c1 test -s "/tls.$i" || { no "kill $i: no new TLS connection"; break; }
-    sleep 0.3
+    # A server draws random numbers up to the end of the handshake, so the two may differ twice.
+    until_ok 10 in_machine c1 grep -qE "^([5-9]|[1-9][0-9]+) right" "/tls.$i" || { no "kill $i: no new TLS connection"; break; }
   fi
-  is_covered || { uncovered=$((${uncovered:-0} + 1)); until_ok 90 is_covered || { no "kill $i: not every connection has a standby" "$(now)"; break; }; }
-  [ -z "${TLS:-}" ] || awk "BEGIN { print ($(date +%s%N) - $began) / 1e9 }" >> "$state/took"
+  [ -n "${MIDWAY:-}" ] || is_covered || { uncovered=$((${uncovered:-0} + 1)); until_ok 90 is_covered || { no "kill $i: not every connection has a standby" "$(now)"; break; }; }
+  [ -z "${TLS:-}" ] || [ -n "${MIDWAY:-}" ] || awk "BEGIN { print ($(date +%s%N) - $began) / 1e9 }" >> "$state/took"
   dead=$active; next=$standby; machine=$(holder "$dead"); began=$(clock)
   # Virtax may not answer for a while: the kill counts once it has done it.
   is_dead() { [ "$(vx machine get "$machine" --json 2>/dev/null | jq -r '.phase // .machine.phase')" = stopped ]; }
@@ -82,7 +91,15 @@ in_machine c1 grep -q ENDED /talk && no "the talk ended" "$(in_machine c1 tail -
 in_machine c1 cat /talk | tr -d '\r' > "$state/talk"
 awk '$1 != NR || $3 != $1 || $4 != $1 || NF != 4' "$state/talk" > "$state/wrong"
 [ -s "$state/wrong" ] && no "not every number had its own answer" "$(head -n 5 "$state/wrong")" || ok "and each of its $(wc -l < "$state/talk") numbers had its own answer"
-if [ -n "${TLS:-}" ]; then
+if [ -n "${MIDWAY:-}" ]; then
+  touch "$state/kept"
+  for i in $(seq "$kills"); do in_machine c1 cat "/tls.$i" | tr -d '\r' >> "$state/tls"; done
+  for i in $(cat "$state/kept"); do sed -n "${i}p" "$state/tls"; done > "$state/are"
+  grep -qv 'goes on$' "$state/are" && no "a TLS connection that had a standby ended" "$(cat "$state/are")" || ok "$(wc -l < "$state/are") TLS connections that had a standby at a later kill: all go on"
+  [ "$(wc -l < "$state/tls")" = "$kills" ] && ! grep -vE 'goes on$|ENDED: (closed|.*reset by peer.*|.*EOF.*|.*timed out)$' "$state/tls" &&
+    ok "of $kills TLS connections opened as a machine was killed $(grep -c 'goes on$' "$state/tls") go on, and the others ended, without a wrong answer" ||
+    no "a TLS connection had a wrong answer, or none" "$(grep -v 'goes on$' "$state/tls")"
+elif [ -n "${TLS:-}" ]; then
   in_machine c1 sh -c 'cat /tls.[0-9]*' | tr -d '\r' > "$state/tls"
   [ "$(grep -c 'goes on$' "$state/tls")" = "$kills" ] && ok "$kills TLS connections opened between the kills: all go on, $(awk '{ all += $1 } END { print all }' "$state/tls") answers right" ||
     no "$(grep -c 'goes on$' "$state/tls") of $kills TLS connections go on" "$(grep -v 'goes on$' "$state/tls")"
@@ -94,5 +111,5 @@ for each in 20 45; do
     ok "one that says a number every $each seconds: $(tail -n 1 "$state/quiet")" || no "one that says a number every $each seconds" "$(tail -n 3 "$state/quiet")"
 done
 sort -n "$state/waited" | awk '{ all[NR] = $1 } END { printf "\n%d kills: median wait %.2f s, 95th percentile %.2f s, longest %.2f s\n", NR, all[int((NR + 1) / 2)], all[int(NR * 0.95 + 0.5)], all[NR] }'
-[ -z "${TLS:-}" ] || sort -n "$state/took" | awk '{ all[NR] = $1 } END { printf "A new TLS connection has a standby within %.1f s in the median, 95th percentile %.1f s, longest %.1f s\n", all[int((NR + 1) / 2)], all[int(NR * 0.95 + 0.5)], all[NR] }'
+[ -z "${TLS:-}" ] || [ -n "${MIDWAY:-}" ] || sort -n "$state/took" | awk '{ all[NR] = $1 } END { printf "A new TLS connection has a standby within %.1f s in the median, 95th percentile %.1f s, longest %.1f s\n", all[int((NR + 1) / 2)], all[int(NR * 0.95 + 0.5)], all[NR] }'
 echo "${uncovered:-0} times a kill waited until every connection had a standby again"

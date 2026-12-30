@@ -126,6 +126,7 @@ var Vmm_ServiceDesc = grpc.ServiceDesc{
 const (
 	Twins_Mark_FullMethodName    = "/virtax.vmm.Twins/Mark"
 	Twins_Halt_FullMethodName    = "/virtax.vmm.Twins/Halt"
+	Twins_GoOn_FullMethodName    = "/virtax.vmm.Twins/GoOn"
 	Twins_Capture_FullMethodName = "/virtax.vmm.Twins/Capture"
 	Twins_Renew_FullMethodName   = "/virtax.vmm.Twins/Renew"
 )
@@ -146,6 +147,10 @@ type TwinsClient interface {
 	// Holds the copy still and tells what it has written since its mark. It
 	// goes on by itself when no Renew comes within ten seconds.
 	Halt(ctx context.Context, in *HaltRequest, opts ...grpc.CallOption) (*Halted, error)
+	// Has a halted copy go on as it was, at once, and says whether the copy is
+	// what the last Halt found. A Renew that has not had all by then changes
+	// nothing any more.
+	GoOn(ctx context.Context, in *GoOnRequest, opts ...grpc.CallOption) (*GoesOn, error)
 	// Holds the machine still for as long as it takes to read its state, what
 	// it wrote since its mark, and what the copy did.
 	Capture(ctx context.Context, in *CaptureRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[Captured], error)
@@ -176,6 +181,16 @@ func (c *twinsClient) Halt(ctx context.Context, in *HaltRequest, opts ...grpc.Ca
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(Halted)
 	err := c.cc.Invoke(ctx, Twins_Halt_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *twinsClient) GoOn(ctx context.Context, in *GoOnRequest, opts ...grpc.CallOption) (*GoesOn, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GoesOn)
+	err := c.cc.Invoke(ctx, Twins_GoOn_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -230,6 +245,10 @@ type TwinsServer interface {
 	// Holds the copy still and tells what it has written since its mark. It
 	// goes on by itself when no Renew comes within ten seconds.
 	Halt(context.Context, *HaltRequest) (*Halted, error)
+	// Has a halted copy go on as it was, at once, and says whether the copy is
+	// what the last Halt found. A Renew that has not had all by then changes
+	// nothing any more.
+	GoOn(context.Context, *GoOnRequest) (*GoesOn, error)
 	// Holds the machine still for as long as it takes to read its state, what
 	// it wrote since its mark, and what the copy did.
 	Capture(*CaptureRequest, grpc.ServerStreamingServer[Captured]) error
@@ -251,6 +270,9 @@ func (UnimplementedTwinsServer) Mark(context.Context, *MarkRequest) (*Marked, er
 }
 func (UnimplementedTwinsServer) Halt(context.Context, *HaltRequest) (*Halted, error) {
 	return nil, status.Error(codes.Unimplemented, "method Halt not implemented")
+}
+func (UnimplementedTwinsServer) GoOn(context.Context, *GoOnRequest) (*GoesOn, error) {
+	return nil, status.Error(codes.Unimplemented, "method GoOn not implemented")
 }
 func (UnimplementedTwinsServer) Capture(*CaptureRequest, grpc.ServerStreamingServer[Captured]) error {
 	return status.Error(codes.Unimplemented, "method Capture not implemented")
@@ -315,6 +337,24 @@ func _Twins_Halt_Handler(srv interface{}, ctx context.Context, dec func(interfac
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Twins_GoOn_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GoOnRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TwinsServer).GoOn(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Twins_GoOn_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TwinsServer).GoOn(ctx, req.(*GoOnRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Twins_Capture_Handler(srv interface{}, stream grpc.ServerStream) error {
 	m := new(CaptureRequest)
 	if err := stream.RecvMsg(m); err != nil {
@@ -347,6 +387,10 @@ var Twins_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Halt",
 			Handler:    _Twins_Halt_Handler,
+		},
+		{
+			MethodName: "GoOn",
+			Handler:    _Twins_GoOn_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

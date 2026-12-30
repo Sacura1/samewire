@@ -171,6 +171,15 @@ func (f Forker) takeBack(ctx context.Context, path string) error {
 	if err := f.findMade(ctx, &left); err != nil {
 		return err
 	}
+	if ids := left.made["machine"]; f.Stays != nil && len(ids) > 0 {
+		machines, err := f.API.Machines(ctx)
+		if err != nil {
+			return err
+		}
+		left.made["machine"] = slices.DeleteFunc(ids, func(id string) bool {
+			return slices.ContainsFunc(machines, func(is virtax.Machine) bool { return is.ID == id && f.Stays(is) })
+		})
+	}
 	undo := &undoing{made: left.made}
 	undo.all(ctx, f)
 	if len(left.made["machine"]) > 0 {

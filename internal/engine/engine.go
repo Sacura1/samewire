@@ -73,12 +73,18 @@ const (
 
 // What is known of a flow.
 const (
-	FlowOpened = 1
-	FlowApart  = 2
-	FlowClient = 4
-	FlowOver   = 8
+	FlowOpened   = 1
+	FlowApart    = 2
+	FlowClient   = 4
+	FlowOver     = 8
+	FlowGot      = 32
+	FlowShown    = 128
+	FlowDiffered = 256
+	FlowNumbered = 1024
 
 	SkewOver   = 1
+	SkewShown  = 2
+	SkewGot    = 4
 	SkewCopied = 8
 	SkewLost   = 16
 

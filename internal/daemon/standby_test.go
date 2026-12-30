@@ -136,3 +136,30 @@ func TestBothMayAnswer(t *testing.T) {
 		}
 	}
 }
+
+// A standby that has become the active machine speaks with that one's numbers.
+func TestNumbersOfTheDeadOne(t *testing.T) {
+	label := policy.Standby{Made: 6, Before: 5}
+	known := engine.Flow{}
+	known.Side[0].Is, known.Side[0].Start, known.Side[0].Sent = engine.SideKnown, 70, 900
+	known.Side[1].Start, known.Side[1].Sent = 40, 500
+	for name, each := range map[string]struct {
+		flow      engine.Flow
+		seq, sent uint32
+		is        bool
+	}{
+		"silent since, from before the pair": {engine.Flow{Made: 5}, 70, 900, true},
+		"silent since, opened in it":         {engine.Flow{Made: 5, Is: engine.FlowOpened}, 0, 900, true},
+		"has gone on":                        {engine.Flow{Made: 6, Is: engine.FlowNumbered}, 40, 500, true},
+		"heard for the first time":           {engine.Flow{Made: 6}, 70, 900, true},
+		"the client alone is heard":          {engine.Flow{Made: 6}, 0, 0, false},
+		"another pair's":                     {engine.Flow{Made: 4}, 0, 0, false},
+	} {
+		if name != "the client alone is heard" {
+			each.flow.Side = known.Side
+		}
+		if skew, is := numbersOf(each.flow, label); is != each.is || skew.Seq != each.seq || skew.Sent != each.sent {
+			t.Errorf("%s: %+v %v", name, skew, is)
+		}
+	}
+}

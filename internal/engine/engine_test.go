@@ -639,6 +639,92 @@ func TestStandbyDies(t *testing.T) {
 	w.must(w.dialAsk(c).ask(10, 100000))
 }
 
+// The active machine dies while its standby is held still to be made the same
+// again. That goes on as it was: what the client was told had arrived it has,
+// and a connection on which it differs ends instead of going wrong.
+func TestStandbyTakesOverAsItWas(t *testing.T) {
+	for _, on := range []int{0, 1} {
+		t.Run(fmt.Sprintf("worker%d", on), func(t *testing.T) {
+			w, c, p, s := setup(t, on+1, 0, 0, on)
+			go serve(p.listen(t, ":80"), nil)
+			go serve(s.listen(t, ":80"), nil)
+			var spoil sync.Map
+			spoil.Store("at", 2)
+			go serve(p.listen(t, ":81"), nil)
+			go serve(s.listen(t, ":81"), &spoil)
+			var later sync.Map // these differ only in what is said during the update
+			later.Store("at", 3)
+			go serve(p.listen(t, ":82"), nil)
+			go serve(s.listen(t, ":82"), &later)
+			var same []*talker
+			for range 6 {
+				same = append(same, w.dialAsk(c))
+			}
+			differs, quiet, late := w.dialAskAt(c, theVIP+":81"), w.dialAskAt(c, theVIP+":81"), w.dialAskAt(c, theVIP+":82")
+			for _, is := range same {
+				w.must(is.ask(3000, 9000))
+			}
+			for _, is := range []*talker{differs, quiet} {
+				w.must(is.ask(10, 3000))
+				w.must(is.ask(10, 3000))
+			}
+			w.must(late.ask(10, 100))
+			w.must(late.ask(10, 100))
+			for i := 0; ; i++ {
+				if apart, _ := w.flowsApart(s.on); apart == 2 {
+					break
+				}
+				if i > 100 {
+					t.Fatal("the two do not differ")
+				}
+				time.Sleep(20 * time.Millisecond)
+			}
+			for _, is := range w.workers {
+				pair := w.pairNow(is)
+				pair.Mode, pair.Before, pair.Made = PairReady, 5, 6
+				w.must(is.engine.Pairs.Put(pairKey, pair))
+			}
+			// Everybody is said something new to, and has answers of the active one's.
+			asked := make(chan error, 4)
+			for _, is := range same[:3] {
+				is.patience = 20 * time.Second
+				go func() { asked <- is.ask(20000, 20000) }()
+			}
+			late.patience = 20 * time.Second
+			go func() { asked <- late.ask(10, 100) }()
+			w.must(differs.ask(10, 3000))
+			time.Sleep(300 * time.Millisecond)
+			w.die(p)
+			for _, is := range w.workers {
+				pair := w.pairNow(is)
+				pair.Mode, pair.Active = PairAlone, 1
+				w.must(is.engine.Pairs.Put(pairKey, pair))
+			}
+			for range 4 {
+				if err := <-asked; errors.Is(err, errWrong) {
+					t.Error(err)
+				}
+			}
+			for i, is := range same {
+				is.patience = 20 * time.Second
+				for range 5 {
+					if err := is.ask(2000, 9000); err != nil {
+						w.tell(s.on, is.connection.LocalAddr().(*net.TCPAddr).Port)
+						t.Fatalf("connection %d: %v", i, err)
+					}
+				}
+			}
+			for name, is := range map[string]*talker{"one that differs": differs, "one that differed and was silent": quiet, "one that came to differ": late} {
+				is.patience = 20 * time.Second
+				if err := is.ask(10, 3000); err == nil || errors.Is(err, errWrong) || errors.Is(err, os.ErrDeadlineExceeded) {
+					t.Errorf("%s was carried on, or left hanging: %v", name, err)
+				}
+			}
+			w.must(w.dialAsk(c).ask(10, 100000))
+		})
+	}
+}
+
 func TestServiceDies(t *testing.T) {
 	w, c, p, s := setup(t, 1, 0, 0, 0)
 	listener := p.listen(t, ":80")

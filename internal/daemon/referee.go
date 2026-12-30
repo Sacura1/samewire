@@ -150,7 +150,7 @@ func (d *Daemon) settle(ctx context.Context, network policy.Policy, label policy
 	}
 	if all, err := policy.ParseStandbys(now.Labels[policy.Standbys]); err != nil {
 		return err
-	} else if !slices.Contains(all, label) {
+	} else if !slices.Contains(all, label.InLabel()) {
 		return errStandbyChanged
 	}
 	return nil
@@ -223,7 +223,9 @@ func (d *Daemon) goOn(network policy.Policy, label policy.Standby, is *standbySt
 	if err == nil {
 		d.log.Info("the two workers do not hear each other, and this side goes on", "address", label.Address, "machine", mine, "settledIn", time.Since(began).Round(time.Millisecond))
 	}
-	if err == nil && takesOver {
+	if err == nil && takesOver && label.Before != 0 {
+		err = d.standIn(network, label)
+	} else if err == nil && takesOver {
 		key := engine.MovingKey{Network: network.Number, Address: uint32(virtax.AddressOf(label.Address))}
 		d.mutex.Lock()
 		var pair engine.Pair

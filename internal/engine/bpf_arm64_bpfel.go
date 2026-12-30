@@ -151,6 +151,7 @@ type bpfPair struct {
 	Spoke   [2]uint64
 	Asks    uint32
 	Wants   uint32
+	Before  uint64
 }
 
 type bpfPort struct {
