@@ -1,0 +1,24 @@
+
+The machine is killed under connections from before the standby
+  ok    10.200.0.4 is ready to take 192.168.90.20 over from 10.200.0.3, after 2.5 s
+  ok    PostgreSQL: the session and its temporary table
+  ok    Redis: every INCR once
+  ok    nginx: 48 MB over one TLS connection
+  ok    PostgreSQL has each row once
+
+Connections on which the two differ, as they are told the time
+  ok    both differ
+  ok    the standby is the same again by itself: made anew, as sw944029-db-standby-3
+  ok    PostgreSQL: the session and its temporary table
+  ok    Redis: every INCR once
+
+Rows are saved without end, and each that was answered has to be there
+  ok    each commit is synced
+  ok    The machine is killed after 5325 rows, and the four sessions go on
+  ok    the active machine is on worker-1, which is reset now
+  ok    Its successor is lost with its whole server after 24595 rows, and the four sessions go on
+  ok    no session has seen an error
+  ok    PostgreSQL starts from the last one's disk, and recovers
+  ok    of 54912 rows answered, missing on that disk
+
+16 passed, 0 failed

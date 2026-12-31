@@ -52,13 +52,27 @@ This is not the first thousand either. An earlier version, `e1c272b`, passed all
 
 Late answers were made by a script in the place of `vx`, which asks at once and holds the answer back. With the version before, connections on two servers broke within a dozen kills.
 
+## Every row that was answered
+
+Four PostgreSQL clients save rows as fast as they are answered, each row a transaction of its own, with `fsync`, `synchronous_commit` and `full_page_writes` on. The machine is killed, then its successor. In the end the last machine loses its standby and is cut off in the middle of its work, starts from its own disk, and PostgreSQL recovers. Each number that a client was given is looked for in the table there.
+
+| | Rows answered | Missing |
+| - | - | - |
+| [One server](one-server-databases.log) | 67,925 | 0 |
+| [Two servers](two-servers-databases.log) | 47,568 | 0 |
+| Two servers, and the successor's whole server is reset on the spot: [1](server-resets/1.log), [2](server-resets/2.log), [3](server-resets/3.log) | 54,912, 35,428 and 38,029 | 0 |
+
+No session ended or saw an error. A reset is `sysrq b`: the kernel starts again at once and writes nothing out before.
+
+Until these runs `test/databases.sh` had PostgreSQL's `fsync` off, so it said that sessions go on but nothing of what is on the disk. A first run on two servers failed, as the test killed the successor some five seconds after the takeover, before that one had a standby of its own. For as long as that takes, nothing can take over. The test waits for it now.
+
 ## Every suite
 
 | Test | One server | Two servers |
 | - | - | - |
 | [`test/split.sh`](../test/split.sh), the servers cut off from each other | | [19 passed](two-servers-split.log) |
 | [`test/standby.sh`](../test/standby.sh) | [18 passed](one-server-standby.log) | [18 passed](two-servers-standby.log), see below |
-| [`test/databases.sh`](../test/databases.sh) | [9 passed](one-server-databases.log) | [9 passed](two-servers-databases.log) |
+| [`test/databases.sh`](../test/databases.sh) | [15 passed](one-server-databases.log) | [15 passed](two-servers-databases.log) |
 | [`test/tls.sh`](../test/tls.sh), new TLS connections, each followed by a death | [16 passed](one-server-tls.log) | [16 passed](two-servers-tls.log) |
 | [`test/midway.sh`](../test/midway.sh), the active machine's server cut off during an update | | [42 passed](two-servers-midway.log), 11 of the 14 cuts met one |
 | [`test/speed.sh`](../test/speed.sh), with a standby and without | [3 passed](one-server-speed.log): 7.8 Gbit/s up and 9.8 down with one | [3 passed](two-servers-speed.log): 2.6 Gbit/s up and 2.4 down with one |

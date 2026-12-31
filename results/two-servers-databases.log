@@ -1,6 +1,6 @@
 
 The machine is killed under connections from before the standby
-  ok    10.200.0.8 is ready to take 192.168.90.20 over from 10.200.0.4, after 1.9 s
+  ok    10.200.0.4 is ready to take 192.168.90.20 over from 10.200.0.2, after 1.7 s
   ok    PostgreSQL: the session and its temporary table
   ok    Redis: every INCR once
   ok    nginx: 48 MB over one TLS connection
@@ -12,4 +12,12 @@ Connections on which the two differ, as they are told the time
   ok    PostgreSQL: the session and its temporary table
   ok    Redis: every INCR once
 
-9 passed, 0 failed
+Rows are saved without end, and each that was answered has to be there
+  ok    each commit is synced
+  ok    The machine is killed after 5386 rows, and the four sessions go on
+  ok    Its successor is lost after 22127 rows, and the four sessions go on
+  ok    no session has seen an error
+  ok    PostgreSQL starts from the last one's disk, and recovers
+  ok    of 47568 rows answered, missing on that disk
+
+15 passed, 0 failed

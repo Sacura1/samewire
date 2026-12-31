@@ -4,6 +4,9 @@
 # Redis and nginx with TLS. The machine is killed while each has a connection
 # at work. With THERE, the name of another worker, the client runs on that;
 # THERE_SSH is how to reach it.
+# PostgreSQL syncs each commit, as it does unless told otherwise. With HERE, the
+# name of this worker, and POWER, a command that resets the other one, that whole
+# server is lost in the last section, and not just the machine on it.
 . "$(dirname "$0")/lib.sh"
 trap finish EXIT
 S="sudo samewire"
@@ -25,11 +28,11 @@ plain() { # NAME MEMORY [OPTIONS...]
 tar cf "$state/apk.tar" -C "$packages" .
 ready() { vx machine fs write "$(id "$1")" /apk.tar >/dev/null < "$state/apk.tar"
   in_machine "$1" sh -c 'mkdir -p /apk && tar xf /apk.tar -C /apk && apk add -q --no-network --allow-untrusted /apk/*.apk && rm -rf /apk /apk.tar' > "$state/$1.log" 2>&1 || cat "$state/$1.log"; }
-(plain db 768M; ready db) & (plain user 512M ${THERE:+--on "$THERE"}; ready user) & wait
+(plain db 768M ${HERE:+--on "$HERE"}; ready db) & (plain user 512M ${THERE:+--on "$THERE"} ${HERE:+--on "$HERE"}; ready user) & wait
 in_machine db sh -c '
   ip address add '$vip'/32 dev eth0
   mkdir -p /run/postgresql /data /www && chown postgres /run/postgresql /data
-  su postgres -c "initdb -D /data -A trust >/dev/null && echo \"host all all all trust\" >> /data/pg_hba.conf && pg_ctl -D /data -o \"-c listen_addresses=* -c fsync=off\" -l /data/log -w start" >/dev/null
+  su postgres -c "initdb -D /data -A trust >/dev/null && echo \"host all all all trust\" >> /data/pg_hba.conf && pg_ctl -D /data -o \"-c listen_addresses=*\" -l /data/log -w start" >/dev/null
   su postgres -c "psql -qc \"create table work (n int primary key, by int)\""
   nohup redis-server --bind 0.0.0.0 --protected-mode no --save "" >/dev/null 2>&1 &
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -keyout /www.key -out /www.crt -subj /CN=test 2>/dev/null
@@ -63,7 +66,7 @@ has() { [ -n "$(made)" ]; }
 until_ok 30 has || no "no second standby"
 # What is told on the standby's worker, which may be another: the two may be the same again before anybody has looked.
 $S watch --json > "$state/told" 2>/dev/null & watches=$!
-[ -z "${THERE_SSH:-}" ] || { ssh -n "$THERE_SSH" "sudo timeout 120 samewire watch --json" > "$state/told.there" 2>/dev/null & }
+[ -z "${THERE_SSH:-}" ] || { ssh -n -o ServerAliveInterval=5 "$THERE_SSH" "sudo timeout 120 samewire watch --json" > "$state/told.there" 2>/dev/null & }
 told() { cat "$state"/told* | jq -r --arg network "$run-a" 'select(.network == $network) | .kind' | grep -cE "^($1)\$"; }
 sleep 1; since=$(told "differs"); first=$(made); active=$($S standby list "$(net a)" --json | jq -r '.[0].active')
 rows 1001 1800 "select clock_timestamp() \\g /dev/null" & asks=$!; counts after 1800 time & asks="$asks $!"
@@ -75,3 +78,39 @@ sudo pkill -P $watches 2>/dev/null; kill $watches 2>/dev/null
 sleep 3; vx machine stop "$(vx machine list --json | jq -r --arg at "$active" '.machines[] | select(any(.shape.devices[]; .address == $at)) | .id')" --force >/dev/null 2>&1; wait $asks
 is "PostgreSQL: the session and its temporary table" "$(cat "$state/rows.1001")" "1800|1001|2800"
 is "Redis: every INCR once" "$(tail -n 1 "$state/after") $(sort -nu "$state/after" | wc -l)" "1800 1800"
+
+section "Rows are saved without end, and each that was answered has to be there"
+holds() { vx machine list --json | jq -r --arg at "$($S standby list "$(net a)" --json | jq -r '.[0].active')" '.machines[] | select(any(.shape.devices[]; .address == $at)) | .id'; }
+until_ok 80 has || no "no standby"
+is "each commit is synced" "$(in_machine user psql -qAt -h $vip -U postgres -c 'show fsync; show synchronous_commit; show full_page_writes' | tr -d '\r' | paste -sd' ')" "on on on"
+in_machine user psql -q -h $vip -U postgres -c 'create table kept (n int primary key)'
+# Each row is a transaction of its own, and psql writes its number down once PostgreSQL has answered.
+in_machine user sh -c 'for c in 1 2 3 4; do (awk -v c=$c "BEGIN { for (;;) printf \"insert into kept values (%d%07d) returning n;\n\", c, ++i }" | nohup psql -qAt -v ON_ERROR_STOP=1 -h '$vip' -U postgres > /kept.$c 2>&1 &) ; done'
+next() { local now; now=$(holds); [ -n "$now" ] && [ "$now" != "$1" ] && has; } # for a moment the list still has the two that were
+answered() { in_machine user sh -c 'cat /kept.* | grep -cE "^[0-9]{8}$"' | tr -d '\r'; }
+further() { [ "$(answered)" -gt $(($1 + 200)) ]; }
+until_ok 20 further 0 || no "nothing is saved" "$(in_machine user tail -n 2 /kept.1)"
+sleep 3
+for what in "The machine is killed" "Its successor is lost${POWER:+ with its whole server}"; do
+  at=$(holds); had=$(answered)
+  if [ -n "${POWER:-}" ] && [ "$what" != "The machine is killed" ]; then
+    on=$(vx machine list --json | jq -r --arg id "$at" '.machines[] | select(.id == $id).on')
+    [ "$on" != "$HERE" ] && ok "the active machine is on $on, which is reset now" || { no "the active machine is on this server, not on the one to reset"; break; }
+  fi
+  if [ -n "${POWER:-}" ] && [ "$what" != "The machine is killed" ]; then timeout 5 sh -c "$POWER" >/dev/null 2>&1; else vx machine stop "$at" --force >/dev/null 2>&1; fi
+  now=$(answered)
+  until_ok 40 further "$now" && ok "$what after $had rows, and the four sessions go on" || no "$what: the sessions do not go on" "$(in_machine user tail -n 2 /kept.1 /kept.2 /kept.3 /kept.4)"
+  [ -n "${POWER:-}" ] && [ "$what" != "The machine is killed" ] || { until_ok 80 next "$at" || no "no standby after that"; }
+  sleep 3
+done
+is "no session has seen an error" "$(in_machine user sh -c 'cat /kept.* | grep -vcE "^[0-9]{8}$"' | tr -d '\r')" "0"
+# The last one has no standby any more, and loses its power as it saves: what it has is what is on its disk.
+last=$(holds); $S standby remove "$(net a)" $vip >/dev/null 2>&1; sleep 2
+vx machine stop "$last" --force --wait >/dev/null 2>&1; sleep 1
+in_machine user sh -c 'cat /kept.* | grep -E "^[0-9]{8}$"' | tr -d '\r' | sort > "$state/answered"
+vx machine start "$last" --wait >/dev/null 2>&1
+until_ok 30 vx machine exec "$last" -- true
+vx machine exec "$last" -- sh -c 'mkdir -p /run/postgresql; chown postgres /run/postgresql; rm -f /data/postmaster.pid; su postgres -c "pg_ctl -D /data -l /data/log2 -w -t 60 start"' > "$state/again" 2>&1 || no "PostgreSQL does not start from the disk" "$(cat "$state/again")"
+vx machine exec "$last" -- grep -qE "automatic recovery|redo starts" /data/log2 && ok "PostgreSQL starts from the last one's disk, and recovers" || no "PostgreSQL did not recover" "$(vx machine exec "$last" -- tail -n 5 /data/log2)"
+vx machine exec "$last" -- psql -qAt -U postgres -c 'select n from kept' | tr -d '\r' | sort > "$state/there"
+is "of $(wc -l < "$state/answered") rows answered, missing on that disk" "$(comm -23 "$state/answered" "$state/there" | wc -l)" "0"
