@@ -6,7 +6,7 @@ Samewire keeps a virtual machine's TCP connections open when the machine dies, o
 
 **[Watch the demo](https://youtu.be/bB4jL0T0_18)** (1:32) · [Run it](#run-it) · [Check it yourself](#check-it-yourself) · [How it works](docs/how-it-works.md) · [Results](results)
 
-`samewire standby NETWORK ADDRESS` keeps a second running copy of the machine that holds an address. When the machine dies, or its whole server does, the copy goes on with the same open TCP connections. Clients see a pause of a second or two: no reset, no reconnecting, no lost bytes. PostgreSQL sessions, Redis and TLS downloads carry on, with nothing changed in the client or in the service.
+`samewire standby NETWORK ADDRESS` keeps a second running copy of the machine that holds an address. When the machine dies, or its whole server does, the copy goes on with the same open TCP connections. PostgreSQL sessions, Redis and TLS downloads carry on, with nothing changed in the client or in the service.
 
 Samewire also [adds one thing to virtax itself](virtax/README.md): a standby that has come to differ from its machine is made the same again as it runs, in some 0.3 seconds.
 
