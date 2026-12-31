@@ -1,15 +1,20 @@
 # Samewire
 
-Samewire makes [virtax](https://github.com/boxd-sh/virtax) private networks behave like one wire, and keeps a machine's connections open when that machine dies.
+Samewire keeps a virtual machine's TCP connections open when the machine dies, or its whole server does. It works on the private networks of [virtax](https://github.com/boxd-sh/virtax), and nothing is installed in the machine, the service or the client.
 
-A virtax network carries traffic from one machine to another machine, and nothing else. Software that expects a real LAN does not work on it: a broadcast reaches nobody, a multicast group has no members, and an address cannot move from one machine to another. Samewire adds these, and two things no wire can do:
+[![Watch the demo, a minute and a half](https://img.youtube.com/vi/bB4jL0T0_18/maxresdefault.jpg)](https://youtu.be/bB4jL0T0_18)
 
-- **Broadcast and multicast** between the machines of a network, on one worker or across many. mDNS, VRRP, ROS 2 discovery and the like work as they are shipped.
+**[Watch the demo](https://youtu.be/bB4jL0T0_18)** (1:32) · [Run it](#run-it) · [Check it yourself](#check-it-yourself) · [How it works](docs/how-it-works.md) · [Results](results)
+
+`samewire standby NETWORK ADDRESS` keeps a second running copy of the machine that holds an address. When the machine dies, or its whole server does, the copy goes on with the same open TCP connections. Clients see a pause of a second or two: no reset, no reconnecting, no lost bytes. PostgreSQL sessions, Redis and TLS downloads carry on, with nothing changed in the client or in the service.
+
+Samewire also [adds one thing to virtax itself](virtax/README.md): a standby that has come to differ from its machine is made the same again as it runs, in some 0.3 seconds.
+
+A standby takes over an address, so that address has to be able to move, and a virtax network has no such thing: it carries traffic from one machine to another machine, and nothing else. A broadcast reaches nobody and a multicast group has no members. Samewire makes the network behave like one wire, and that is of use without a standby too:
+
 - **Addresses that move.** Allow an address on a network, and whichever machine announces it has it. keepalived fails over as it does on hardware. A machine keeps its addresses when virtax moves it to another worker or wakes it.
-- **Hot standbys.** `samewire standby NETWORK ADDRESS` keeps a second running copy of the machine that holds an address. When the machine dies, or its whole server does, the copy goes on with the same open TCP connections. Clients see a pause of a second or two: no reset, no reconnecting, no lost bytes. PostgreSQL sessions, Redis and TLS downloads carry on, with nothing changed in the client or in the service.
+- **Broadcast and multicast** between the machines of a network, on one worker or across many. mDNS, VRRP, ROS 2 discovery and the like work as they are shipped.
 - **Live network forks.** `samewire fork NETWORK` copies every running machine of a network, with memory and disks, at one instant, onto a network of its own. In the copy each machine is still reached at its old address, so TCP connections between the machines carry on, in the original and in the copy.
-
-Nothing is installed in your machines. Samewire also [adds one thing to virtax itself](virtax/README.md): a standby that has come to differ from its machine is made the same again as it runs, in some 0.3 seconds.
 
 ## What it looks like
 
